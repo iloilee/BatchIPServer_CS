@@ -11,7 +11,7 @@ Tool cấu hình IP card mạng hàng loạt cho **Server Phòng Net** trên Win
 - Cấu hình DNS mặc định `8.8.8.8` / `8.8.4.4`, kiểm tra trùng IP bất đồng bộ (`Ping`), và nút **Test Ping mạng** kiểm tra thông **Gateway & `8.8.8.8`** (chủ động hoặc tự động ngay sau khi Apply).
 - Thực thi bất đồng bộ (`Task.Run`) kèm thanh trạng thái & tiến trình (`ProgressBar`) ở đáy cửa sổ (`v1.1.0`), giữ giao diện mượt mà không bị đơ khi Apply/Rollback/Tải lại NIC.
 - Tùy chọn tối ưu server phòng net: xóa IP/Gateway cũ, tắt **NetBIOS over TCP/IP**, tắt **File and Printer Sharing**, tắt **QoS Packet Scheduler**, tắt **IPv6**, tắt tiết kiệm điện NIC.
-- Tự động sao lưu cấu hình trước khi Apply và hỗ trợ **1-click Rollback**.
+- Tự động sao lưu cấu hình trước khi Apply và hỗ trợ **Rollback** từ danh sách mốc sao lưu theo thời gian (kèm xem trước chi tiết từng card).
 
 ## Tải nhanh (GitHub Releases)
 - Tải file chạy đơn lẻ **`BatchIPServer.exe`** mới nhất tại trang [Releases](https://github.com/iloilee/BatchIPServer_CS/releases/latest) (chỉ 1 file duy nhất, chạy trực tiếp với quyền Administrator).

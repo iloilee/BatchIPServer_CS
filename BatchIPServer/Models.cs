@@ -97,4 +97,14 @@ namespace BatchIPServer
         public string LastStatus { get; set; } = "";
         public bool Reachable => Received > 0;
     }
+
+    public sealed class BackupEntry
+    {
+        public string FilePath { get; set; } = "";
+        public string FileName { get; set; } = "";
+        public DateTime Timestamp { get; set; }
+        public int AdapterCount { get; set; }
+        public string PreviewText { get; set; } = "";
+        public List<AdapterBackupItem> Items { get; set; } = new List<AdapterBackupItem>();
+    }
 }

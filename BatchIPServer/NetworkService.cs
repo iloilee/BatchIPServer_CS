@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -194,6 +195,70 @@ namespace BatchIPServer
             File.WriteAllText(file, json, new UTF8Encoding(true));
             File.WriteAllText(latest, json, new UTF8Encoding(true));
             return file;
+        }
+
+        public List<BackupEntry> ListBackups(string backupDir)
+        {
+            var entries = new List<BackupEntry>();
+            if (string.IsNullOrWhiteSpace(backupDir) || !Directory.Exists(backupDir))
+                return entries;
+
+            var files = Directory.GetFiles(backupDir, "backup_*.json");
+            if (files.Length == 0)
+            {
+                string latest = Path.Combine(backupDir, "latest_backup.json");
+                if (File.Exists(latest))
+                    files = new[] { latest };
+            }
+
+            foreach (string file in files)
+            {
+                try
+                {
+                    string raw = File.ReadAllText(file, Encoding.UTF8);
+                    var items = _json.Deserialize<List<AdapterBackupItem>>(raw);
+                    if (items == null || items.Count == 0) continue;
+
+                    string fileName = Path.GetFileName(file);
+                    DateTime ts = File.GetLastWriteTime(file);
+                    var m = Regex.Match(fileName, @"^backup_(\d{8}_\d{6})\.json$", RegexOptions.IgnoreCase);
+                    if (m.Success && DateTime.TryParseExact(
+                        m.Groups[1].Value,
+                        "yyyyMMdd_HHmmss",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.None,
+                        out DateTime parsed))
+                    {
+                        ts = parsed;
+                    }
+
+                    var previewParts = items.Take(3).Select(it =>
+                    {
+                        string ip = (it.IPs != null && it.IPs.Count > 0 && !string.IsNullOrWhiteSpace(it.IPs[0]))
+                            ? it.IPs[0]
+                            : "DHCP";
+                        return it.OriginalName + " (" + ip + ")";
+                    }).ToList();
+                    string preview = string.Join(", ", previewParts);
+                    if (items.Count > 3) preview += ", ...";
+
+                    entries.Add(new BackupEntry
+                    {
+                        FilePath = file,
+                        FileName = fileName,
+                        Timestamp = ts,
+                        AdapterCount = items.Count,
+                        PreviewText = preview,
+                        Items = items
+                    });
+                }
+                catch { }
+            }
+
+            return entries
+                .OrderByDescending(e => e.Timestamp)
+                .ThenByDescending(e => e.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         public async Task<List<string>> CheckIpConflictsAsync(

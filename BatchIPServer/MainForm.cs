@@ -644,7 +644,7 @@ namespace BatchIPServer
                 await RefreshAdaptersAsync();
                 _txtNamePrefix.Text = GetNextPrefixSuggestion(_savedCfg.LastPrefix, _adapters.Select(a => a.Name).ToArray());
                 RecalculatePreview();
-                WriteLog("BatchIP Server v1.1.0 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
+                WriteLog("BatchIP Server v1.1.1 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
             };
         }
 
@@ -1146,22 +1146,31 @@ namespace BatchIPServer
         private async Task RollbackLastBackupAsync()
         {
             if (_isBusy) return;
-            string latest = Path.Combine(_backupDir, "latest_backup.json");
-            if (!File.Exists(latest))
+            var backups = _net.ListBackups(_backupDir);
+            if (backups.Count == 0)
             {
                 MessageBox.Show("Chưa có file sao lưu nào để khôi phục.", "Rollback");
                 return;
             }
-            if (MessageBox.Show("Khôi phục lại cấu hình trước đó từ:\r\n" + latest + " ?", "Xác nhận Rollback", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+
+            var chosen = ShowBackupPickerDialog(backups);
+            if (chosen == null) return;
+
+            if (MessageBox.Show(
+                    "Khôi phục lại cấu hình từ mốc " + chosen.Timestamp.ToString("dd/MM/yyyy HH:mm:ss") +
+                    " (" + chosen.AdapterCount + " card)?\r\nFile: " + chosen.FileName,
+                    "Xác nhận Rollback",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
-            SetBusy(true, "Đang khôi phục cấu hình (Rollback)...", 0, 0, critical: true);
+            SetBusy(true, "Đang khôi phục cấu hình (Rollback)...", 0, chosen.AdapterCount, critical: true);
             try
             {
-                await Task.Run(() => _net.RollbackFromFile(latest, WriteLog, (cur, tot, txt) => ReportProgress(txt, cur, tot)));
+                await Task.Run(() => _net.RollbackFromFile(chosen.FilePath, WriteLog, (cur, tot, txt) => ReportProgress(txt, cur, tot)));
                 await ReloadAdaptersCoreAsync();
-                SetBusy(false, "Đã khôi phục cấu hình trước đó");
-                MessageBox.Show("Đã khôi phục cấu hình trước đó!", "Rollback thành công");
+                SetBusy(false, "Đã khôi phục mốc " + chosen.Timestamp.ToString("dd/MM/yyyy HH:mm:ss"));
+                MessageBox.Show("Đã khôi phục cấu hình từ mốc:\r\n" + chosen.FileName, "Rollback thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -1172,6 +1181,175 @@ namespace BatchIPServer
             finally
             {
                 if (_isBusy) SetBusy(false, "Sẵn sàng");
+            }
+        }
+
+        private BackupEntry ShowBackupPickerDialog(List<BackupEntry> backups)
+        {
+            using (var dlg = new Form())
+            {
+                dlg.Text = "Chọn mốc sao lưu để khôi phục (Rollback)";
+                dlg.Font = new Font("Segoe UI", 9F);
+                dlg.BackColor = _clrBgMain;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.MinimizeBox = false;
+                dlg.MaximizeBox = false;
+                dlg.ShowInTaskbar = false;
+                dlg.ClientSize = new Size(D(720), D(440));
+                dlg.Padding = new Padding(D(12));
+
+                var lblHint = new Label
+                {
+                    Text = "Chọn mốc sao lưu muốn khôi phục (mới nhất ở trên cùng):",
+                    Dock = DockStyle.Top,
+                    Height = D(24),
+                    Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(20, 45, 85),
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+
+                var dgvBackups = new DataGridView
+                {
+                    Dock = DockStyle.Fill,
+                    AllowUserToAddRows = false,
+                    AllowUserToDeleteRows = false,
+                    ReadOnly = true,
+                    RowHeadersVisible = false,
+                    SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                    MultiSelect = false,
+                    BackgroundColor = Color.White,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                    GridColor = Color.FromArgb(230, 235, 242),
+                    EnableHeadersVisualStyles = false,
+                    ColumnHeadersHeight = D(30)
+                };
+                dgvBackups.RowTemplate.Height = D(26);
+                dgvBackups.DefaultCellStyle.SelectionBackColor = Color.FromArgb(214, 232, 252);
+                dgvBackups.DefaultCellStyle.SelectionForeColor = Color.FromArgb(18, 28, 42);
+                dgvBackups.ColumnHeadersDefaultCellStyle.BackColor = _clrHeaderBg;
+                dgvBackups.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(25, 38, 56);
+                dgvBackups.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+
+                dgvBackups.Columns.Add(new DataGridViewTextBoxColumn { Name = "colTime", HeaderText = "Thời gian", Width = D(135) });
+                dgvBackups.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCount", HeaderText = "Số card", Width = D(68) });
+                dgvBackups.Columns.Add(new DataGridViewTextBoxColumn { Name = "colPreview", HeaderText = "Tóm tắt card mạng", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, MinimumWidth = D(220) });
+                dgvBackups.Columns.Add(new DataGridViewTextBoxColumn { Name = "colFile", HeaderText = "Tên file", Width = D(185) });
+
+                foreach (var entry in backups)
+                {
+                    dgvBackups.Rows.Add(
+                        entry.Timestamp.ToString("dd/MM/yyyy HH:mm:ss"),
+                        entry.AdapterCount.ToString(),
+                        entry.PreviewText,
+                        entry.FileName);
+                }
+
+                var txtDetail = new TextBox
+                {
+                    Dock = DockStyle.Bottom,
+                    Multiline = true,
+                    ReadOnly = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    Height = D(125),
+                    BackColor = Color.FromArgb(24, 26, 31),
+                    ForeColor = Color.FromArgb(220, 228, 235),
+                    Font = new Font("Consolas", 8.5F),
+                    BorderStyle = BorderStyle.FixedSingle
+                };
+
+                var pnlDetailWrap = new Panel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = D(152),
+                    Padding = new Padding(0, D(8), 0, 0)
+                };
+                var lblDetail = new Label
+                {
+                    Text = "Chi tiết cấu hình sẽ khôi phục:",
+                    Dock = DockStyle.Top,
+                    Height = D(20),
+                    Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                    ForeColor = _clrTextMuted
+                };
+                pnlDetailWrap.Controls.Add(txtDetail);
+                pnlDetailWrap.Controls.Add(lblDetail);
+
+                var pnlButtons = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = D(42),
+                    FlowDirection = FlowDirection.RightToLeft,
+                    Padding = new Padding(0, D(8), 0, 0)
+                };
+
+                var btnCancel = MakeFlatButton("Hủy", 0, 0, D(92), D(30), new Font("Segoe UI", 9F));
+                var btnOk = MakeFlatButton("Khôi phục mốc này", 0, 0, D(152), D(30), new Font("Segoe UI", 9F, FontStyle.Bold), true);
+                btnOk.Margin = new Padding(0, 0, D(8), 0);
+                btnOk.DialogResult = DialogResult.OK;
+                btnCancel.DialogResult = DialogResult.Cancel;
+
+                pnlButtons.Controls.Add(btnCancel);
+                pnlButtons.Controls.Add(btnOk);
+
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancel;
+
+                void UpdateDetail()
+                {
+                    if (dgvBackups.SelectedRows.Count == 0)
+                    {
+                        txtDetail.Text = "";
+                        return;
+                    }
+                    int idx = dgvBackups.SelectedRows[0].Index;
+                    if (idx < 0 || idx >= backups.Count) return;
+
+                    var entry = backups[idx];
+                    var lines = entry.Items.Select(it =>
+                    {
+                        string ip = (it.IPs != null && it.IPs.Count > 0 && !string.IsNullOrWhiteSpace(it.IPs[0]))
+                            ? (it.IPs[0] + "/" + it.PrefixLength)
+                            : "DHCP";
+                        string gw = (it.Gateways != null && it.Gateways.Count > 0) ? string.Join(", ", it.Gateways) : "Không";
+                        string dns = (it.DNS != null && it.DNS.Count > 0) ? string.Join(", ", it.DNS) : "DHCP";
+                        string flags = "NB=" + (it.NetbiosOption == 2 ? "Off" : "On") +
+                                       " | v6=" + (it.IPv6Enabled ? "On" : "Off") +
+                                       " | SMB=" + (it.FileShareEnabled ? "On" : "Off") +
+                                       " | QoS=" + (it.QoSEnabled ? "On" : "Off");
+                        return string.Format("• {0} (#{1}): {2} | GW: {3} | DNS: {4} [{5}]",
+                            it.OriginalName, it.InterfaceIndex, ip, gw, dns, flags);
+                    });
+                    txtDetail.Text = string.Join("\r\n", lines);
+                }
+
+                dgvBackups.SelectionChanged += (s, e) => UpdateDetail();
+                dgvBackups.CellDoubleClick += (s, e) =>
+                {
+                    if (e.RowIndex >= 0)
+                    {
+                        dlg.DialogResult = DialogResult.OK;
+                        dlg.Close();
+                    }
+                };
+
+                dlg.Controls.Add(dgvBackups);
+                dlg.Controls.Add(pnlDetailWrap);
+                dlg.Controls.Add(pnlButtons);
+                dlg.Controls.Add(lblHint);
+
+                if (dgvBackups.Rows.Count > 0)
+                {
+                    dgvBackups.Rows[0].Selected = true;
+                    UpdateDetail();
+                }
+
+                if (dlg.ShowDialog(this) != DialogResult.OK || dgvBackups.SelectedRows.Count == 0)
+                    return null;
+
+                int selectedIdx = dgvBackups.SelectedRows[0].Index;
+                return (selectedIdx >= 0 && selectedIdx < backups.Count) ? backups[selectedIdx] : null;
             }
         }
 
