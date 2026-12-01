@@ -196,7 +196,10 @@ namespace BatchIPServer
             return file;
         }
 
-        public async Task<List<string>> CheckIpConflictsAsync(IList<AdapterItem> selected, Action<string, string> log)
+        public async Task<List<string>> CheckIpConflictsAsync(
+            IList<AdapterItem> selected,
+            Action<string, string> log,
+            Action<int, int, string> progress = null)
         {
             var conflicts = new List<string>();
             var localIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -210,17 +213,24 @@ namespace BatchIPServer
                 }
             }
 
+            int done = 0;
+            int total = selected.Count;
             foreach (var it in selected)
             {
                 string ip = (it.NewIP ?? "").Trim();
+                progress?.Invoke(done, total, "Đang ping kiểm tra IP " + ip + " (" + (done + 1) + "/" + total + ")...");
                 if (!IsValidIPv4(ip))
                 {
                     conflicts.Add(it.Name + ": IP không hợp lệ (" + ip + ")");
+                    done++;
+                    progress?.Invoke(done, total, "Đã kiểm tra (" + done + "/" + total + ")");
                     continue;
                 }
                 if (localIps.Contains(ip))
                 {
                     log("IP " + ip + " đang nằm trên chính máy này -> Bỏ qua cảnh báo trùng.", "INFO");
+                    done++;
+                    progress?.Invoke(done, total, "Đã kiểm tra (" + done + "/" + total + ")");
                     continue;
                 }
 
@@ -244,16 +254,113 @@ namespace BatchIPServer
                         log("Lỗi ping " + ip + ": " + ex.Message, "WARN");
                     }
                 }
+
+                done++;
+                progress?.Invoke(done, total, "Đã kiểm tra (" + done + "/" + total + ")");
             }
 
             return conflicts;
+        }
+
+        public async Task<List<PingTargetResult>> TestConnectivityAsync(
+            IList<PingTarget> targets,
+            int attemptsPerTarget,
+            int timeoutMs,
+            Action<string, string> log)
+        {
+            if (targets == null || targets.Count == 0)
+                return new List<PingTargetResult>();
+
+            int attempts = Math.Max(1, attemptsPerTarget);
+            int timeout = Math.Max(200, timeoutMs);
+
+            var tasks = targets.Select(target => PingSingleTargetAsync(target, attempts, timeout)).ToArray();
+            var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            foreach (var r in results)
+            {
+                if (r.Reachable)
+                {
+                    log?.Invoke(
+                        "Ping " + r.Label + " (" + r.Address + "): THÔNG (" + r.Received + "/" + r.Sent +
+                        " gói, TB " + r.AvgMs + "ms, min " + r.MinMs + "ms / max " + r.MaxMs + "ms)",
+                        "OK");
+                }
+                else
+                {
+                    log?.Invoke(
+                        "Ping " + r.Label + " (" + r.Address + "): KHÔNG PHẢN HỒI (0/" + r.Sent +
+                        " gói - " + r.LastStatus + ")",
+                        "WARN");
+                }
+            }
+
+            return results.ToList();
+        }
+
+        private static async Task<PingTargetResult> PingSingleTargetAsync(PingTarget target, int attempts, int timeoutMs)
+        {
+            var res = new PingTargetResult
+            {
+                Label = target != null ? (target.Label ?? "") : "",
+                Address = target != null ? (target.Address ?? "").Trim() : "",
+                Sent = attempts,
+                LastStatus = "Unknown"
+            };
+
+            if (string.IsNullOrWhiteSpace(res.Address))
+            {
+                res.LastStatus = "Địa chỉ trống";
+                return res;
+            }
+
+            long minMs = long.MaxValue;
+            long maxMs = 0;
+            long totalMs = 0;
+
+            using (var ping = new Ping())
+            {
+                for (int i = 0; i < attempts; i++)
+                {
+                    try
+                    {
+                        var reply = await ping.SendPingAsync(res.Address, timeoutMs).ConfigureAwait(false);
+                        res.LastStatus = reply.Status.ToString();
+                        if (reply.Status == IPStatus.Success)
+                        {
+                            res.Received++;
+                            long rtt = reply.RoundtripTime;
+                            if (rtt < minMs) minMs = rtt;
+                            if (rtt > maxMs) maxMs = rtt;
+                            totalMs += rtt;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        res.LastStatus = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+                    }
+
+                    if (i < attempts - 1)
+                        await Task.Delay(120).ConfigureAwait(false);
+                }
+            }
+
+            if (res.Received > 0)
+            {
+                res.MinMs = minMs == long.MaxValue ? 0 : minMs;
+                res.MaxMs = maxMs;
+                res.AvgMs = (long)Math.Round(totalMs / (double)res.Received);
+            }
+
+            return res;
         }
 
         public (int okCount, int errCount, List<string> onboardNotices) ApplyConfiguration(
             IList<AdapterItem> allAdapters,
             IList<AdapterItem> selected,
             ApplyOptions options,
-            Action<string, string> log)
+            Action<string, string> log,
+            Action<int, int, string> progress = null)
         {
             var scope = new ManagementScope(CimScopePath);
             scope.Connect();
@@ -261,6 +368,8 @@ namespace BatchIPServer
             // Phase 1: Đổi sang tên tạm nếu có Rename
             if (options.RenameEnabled)
             {
+                progress?.Invoke(0, selected.Count, "Đang đổi sang tên tạm để tránh trùng tên...");
+
                 var unselectedNames = new HashSet<string>(
                     allAdapters.Where(a => !a.Selected).Select(a => (a.Name ?? "").Trim().ToLowerInvariant()));
 
@@ -283,11 +392,14 @@ namespace BatchIPServer
             int okCount = 0;
             int errCount = 0;
             var onboardNotices = new List<string>();
+            int step = 0;
 
             // Phase 2: Gán IP, Gateway, DNS & Tối ưu
             foreach (var it in selected)
             {
+                step++;
                 int idx = it.InterfaceIndex;
+                progress?.Invoke(step - 1, selected.Count, "Đang cấu hình (" + step + "/" + selected.Count + "): " + it.Name + " -> " + it.NewIP + "...");
                 try
                 {
                     string currName = GetAdapterNameByIndex(scope, idx);
@@ -358,12 +470,16 @@ namespace BatchIPServer
                     errCount++;
                     log("LỖI card '" + it.Name + "' (#" + idx + "): " + ex.Message, "ERROR");
                 }
+                finally
+                {
+                    progress?.Invoke(step, selected.Count, "Hoàn tất (" + step + "/" + selected.Count + "): " + it.Name);
+                }
             }
 
             return (okCount, errCount, onboardNotices);
         }
 
-        public void RollbackFromFile(string backupFilePath, Action<string, string> log)
+        public void RollbackFromFile(string backupFilePath, Action<string, string> log, Action<int, int, string> progress = null)
         {
             string raw = File.ReadAllText(backupFilePath, Encoding.UTF8);
             var items = _json.Deserialize<List<AdapterBackupItem>>(raw);
@@ -373,6 +489,8 @@ namespace BatchIPServer
             var scope = new ManagementScope(CimScopePath);
             scope.Connect();
 
+            progress?.Invoke(0, items.Count, "Đang chuẩn bị khôi phục " + items.Count + " card mạng...");
+
             foreach (var b in items)
             {
                 string curr = GetAdapterNameByIndex(scope, b.InterfaceIndex);
@@ -380,11 +498,18 @@ namespace BatchIPServer
                     RenameAdapter(scope, b.InterfaceIndex, curr, "__rb_tmp_" + b.InterfaceIndex);
             }
 
+            int step = 0;
             foreach (var b in items)
             {
+                step++;
                 int idx = b.InterfaceIndex;
+                progress?.Invoke(step - 1, items.Count, "Đang khôi phục (" + step + "/" + items.Count + "): " + b.OriginalName + "...");
                 string curr = GetAdapterNameByIndex(scope, idx);
-                if (string.IsNullOrEmpty(curr)) continue;
+                if (string.IsNullOrEmpty(curr))
+                {
+                    progress?.Invoke(step, items.Count, "Bỏ qua card #" + idx + " (" + step + "/" + items.Count + ")");
+                    continue;
+                }
 
                 ClearExistingIpAndRoutes(scope, idx);
 
@@ -415,6 +540,7 @@ namespace BatchIPServer
                     RenameAdapter(scope, idx, curr, b.OriginalName);
 
                 log("Rollback xong card #" + idx + " -> " + b.OriginalName, "OK");
+                progress?.Invoke(step, items.Count, "Đã khôi phục (" + step + "/" + items.Count + "): " + b.OriginalName);
             }
         }
 

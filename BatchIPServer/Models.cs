@@ -78,4 +78,23 @@ namespace BatchIPServer
         public bool DisableIPv6 { get; set; }
         public bool DisablePowerSave { get; set; }
     }
+
+    public sealed class PingTarget
+    {
+        public string Label { get; set; } = "";
+        public string Address { get; set; } = "";
+    }
+
+    public sealed class PingTargetResult
+    {
+        public string Label { get; set; } = "";
+        public string Address { get; set; } = "";
+        public int Sent { get; set; }
+        public int Received { get; set; }
+        public long MinMs { get; set; }
+        public long AvgMs { get; set; }
+        public long MaxMs { get; set; }
+        public string LastStatus { get; set; } = "";
+        public bool Reachable => Received > 0;
+    }
 }

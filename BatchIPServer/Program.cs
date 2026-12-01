@@ -1,5 +1,9 @@
 using System;
+using System.Reflection;
 using System.Windows.Forms;
+
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace BatchIPServer
 {

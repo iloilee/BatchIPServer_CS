@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace BatchIPServer
@@ -21,6 +22,8 @@ namespace BatchIPServer
         private readonly List<AdapterItem> _adapters = new List<AdapterItem>();
         private AppConfig _savedCfg;
         private bool _suppressEvents;
+        private bool _isBusy;
+        private bool _isCriticalBusy;
         private float _dpiScale = 1.0f;
 
         // Colors
@@ -41,9 +44,12 @@ namespace BatchIPServer
         private NumericUpDown _numStartOctet;
         private RadioButton _rbAsc, _rbDesc;
         private CheckBox _chkRename, _chkSetDns, _chkClearOld, _chkDisableNetbios, _chkDisableFileShare, _chkDisableQoS, _chkDisableIPv6, _chkDisablePowerSave, _chkShowVirtual;
-        private Button _btnNextPrefix, _btnResetDns, _btnCheckIp, _btnRollback, _btnRefresh, _btnApply;
-        private Panel _pnlOnboard;
-        private Label _lblSummary, _lblOnboardAlert;
+        private Button _btnNextPrefix, _btnResetDns, _btnTestPing, _btnCheckIp, _btnRollback, _btnRefresh, _btnApply;
+        private Panel _pnlTop, _pnlOnboard, _pnlStatus;
+        private FlowLayoutPanel _flwToolbarBtns;
+        private Label _lblSummary, _lblOnboardAlert, _lblStatus;
+        private ProgressBar _prgStatus;
+        private ToolTip _toolTip;
         private SplitContainer _splitMain;
         private DataGridView _dgv;
 
@@ -95,9 +101,10 @@ namespace BatchIPServer
             this.Font = new Font("Segoe UI", 9F);
             this.BackColor = _clrBgMain;
             var regularFont = new Font("Segoe UI", 9F, FontStyle.Regular);
+            _toolTip = new ToolTip(this.components);
 
             // --- Top 3-Column Container (Auto-scaling height for DPI) ---
-            var pnlTop = new Panel
+            _pnlTop = new Panel
             {
                 Dock = DockStyle.Top,
                 Height = D(286),
@@ -114,7 +121,7 @@ namespace BatchIPServer
             tlpTop.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32F));
             tlpTop.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
             tlpTop.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            pnlTop.Controls.Add(tlpTop);
+            _pnlTop.Controls.Add(tlpTop);
 
             // =========================================================================
             // Card 1: Dải IP & Sinh số thứ tự (Dùng TableLayoutPanel để không bao giờ đè chữ)
@@ -269,7 +276,7 @@ namespace BatchIPServer
 
             // Row 4: DNS Chính + Google DNS
             tlpNet.Controls.Add(MakeCellLabel("DNS Chính:", regularFont), 0, 4);
-            var pnlDns1 = MakeTwoColRow(52F, 48F, D(29));
+            var pnlDns1 = MakeTwoColRow(48F, 52F, D(29));
             _txtDns1 = new TextBox { Text = _savedCfg.Dns1, Font = regularFont, Dock = DockStyle.Fill, Margin = new Padding(0, 2, D(6), 0) };
             _btnResetDns = MakeGridButton("Google DNS", regularFont);
             _btnResetDns.Margin = new Padding(0, 0, 0, D(2));
@@ -277,11 +284,15 @@ namespace BatchIPServer
             pnlDns1.Controls.Add(_btnResetDns, 1, 0);
             tlpNet.Controls.Add(pnlDns1, 1, 4);
 
-            // Row 5: DNS Phụ
+            // Row 5: DNS Phụ + Test Ping mạng
             tlpNet.Controls.Add(MakeCellLabel("DNS Phụ:", regularFont), 0, 5);
-            var pnlDns2 = MakeTwoColRow(52F, 48F, D(28));
+            var pnlDns2 = MakeTwoColRow(48F, 52F, D(29));
             _txtDns2 = new TextBox { Text = _savedCfg.Dns2, Font = regularFont, Dock = DockStyle.Fill, Margin = new Padding(0, 2, D(6), 0) };
+            _btnTestPing = MakeGridButton("Test Ping mạng", regularFont);
+            _btnTestPing.Margin = new Padding(0, 0, 0, D(2));
+            _toolTip.SetToolTip(_btnTestPing, "Kiểm tra Ping tới Gateway và 8.8.8.8");
             pnlDns2.Controls.Add(_txtDns2, 0, 0);
+            pnlDns2.Controls.Add(_btnTestPing, 1, 0);
             tlpNet.Controls.Add(pnlDns2, 1, 5);
 
             // =========================================================================
@@ -350,7 +361,7 @@ namespace BatchIPServer
             tlpToolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             pnlToolbar.Controls.Add(tlpToolbar);
 
-            var flwToolbarBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            _flwToolbarBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
             var btnSelectAll = MakeAutoToolbarButton("Chọn tất cả", regularFont);
             var btnSelectUp = MakeAutoToolbarButton("Chỉ chọn card Up", regularFont);
             var btnUnselectAll = MakeAutoToolbarButton("Bỏ chọn hết", regularFont);
@@ -358,11 +369,11 @@ namespace BatchIPServer
             var btnMoveDown = MakeAutoToolbarButton("Xuống thứ tự", regularFont);
             var btnBlink = MakeAutoToolbarButton("Nháy cổng NIC", regularFont);
             var btnOpenNcpa = MakeAutoToolbarButton("Mở Network Connections", regularFont);
-            flwToolbarBtns.Controls.AddRange(new Control[]
+            _flwToolbarBtns.Controls.AddRange(new Control[]
             {
                 btnSelectAll, btnSelectUp, btnUnselectAll, btnMoveUp, btnMoveDown, btnBlink, btnOpenNcpa
             });
-            tlpToolbar.Controls.Add(flwToolbarBtns, 0, 0);
+            tlpToolbar.Controls.Add(_flwToolbarBtns, 0, 0);
 
             _lblSummary = new Label
             {
@@ -494,10 +505,38 @@ namespace BatchIPServer
             _splitMain.Panel2.Controls.Add(_txtLog);
             _splitMain.Panel2.Controls.Add(pnlLogBar);
 
+            // --- Bottom Status & Progress Strip ---
+            _pnlStatus = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = D(28),
+                BackColor = Color.FromArgb(234, 240, 248),
+                Padding = new Padding(D(14), D(4), D(14), D(4))
+            };
+            _lblStatus = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = "Sẵn sàng",
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
+                ForeColor = Color.FromArgb(40, 58, 82),
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true
+            };
+            _prgStatus = new ProgressBar
+            {
+                Dock = DockStyle.Right,
+                Width = D(210),
+                Visible = false,
+                Style = ProgressBarStyle.Continuous
+            };
+            _pnlStatus.Controls.Add(_lblStatus);
+            _pnlStatus.Controls.Add(_prgStatus);
+
             this.Controls.Add(pnlWorkspace);
+            this.Controls.Add(_pnlStatus);
             this.Controls.Add(_pnlOnboard);
             this.Controls.Add(pnlToolbar);
-            this.Controls.Add(pnlTop);
+            this.Controls.Add(_pnlTop);
 
             btnSub1.Click += (s, e) => SetSubnetPreset("192.168.1");
             btnSub254.Click += (s, e) => SetSubnetPreset("192.168.254");
@@ -543,11 +582,12 @@ namespace BatchIPServer
             _txtDns1.TextChanged += (s, e) => RecalculatePreview();
             _txtDns2.TextChanged += (s, e) => RecalculatePreview();
 
-            _chkShowVirtual.CheckedChanged += (s, e) => RefreshAdapters();
-            _btnRefresh.Click += (s, e) => RefreshAdapters();
+            _chkShowVirtual.CheckedChanged += async (s, e) => await RefreshAdaptersAsync();
+            _btnRefresh.Click += async (s, e) => await RefreshAdaptersAsync();
             _btnCheckIp.Click += async (s, e) => await CheckIpConflictsAsync();
-            _btnRollback.Click += (s, e) => RollbackLastBackup();
-            _btnApply.Click += (s, e) => ApplyConfiguration();
+            _btnTestPing.Click += async (s, e) => await TestConnectivityAsync();
+            _btnRollback.Click += async (s, e) => await RollbackLastBackupAsync();
+            _btnApply.Click += async (s, e) => await ApplyConfigurationAsync();
 
             _dgv.CurrentCellDirtyStateChanged += (s, e) =>
             {
@@ -586,16 +626,25 @@ namespace BatchIPServer
                 CenterOnScreen(Screen.FromPoint(Cursor.Position).WorkingArea);
             };
 
-            this.Shown += (s, e) =>
+            this.FormClosing += (s, e) =>
+            {
+                if (_isCriticalBusy)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show("Đang thực thi cấu hình mạng, vui lòng đợi hoàn tất rồi đóng cửa sổ.", "Đang xử lý", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            };
+
+            this.Shown += async (s, e) =>
             {
                 int desiredLogH = D(155);
                 if (_splitMain.Height > _splitMain.Panel1MinSize + _splitMain.Panel2MinSize + D(12))
                     _splitMain.SplitterDistance = Math.Max(_splitMain.Panel1MinSize, _splitMain.Height - desiredLogH);
 
-                RefreshAdapters();
+                await RefreshAdaptersAsync();
                 _txtNamePrefix.Text = GetNextPrefixSuggestion(_savedCfg.LastPrefix, _adapters.Select(a => a.Name).ToArray());
                 RecalculatePreview();
-                WriteLog("BatchIP Server (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
+                WriteLog("BatchIP Server v1.1.0 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
             };
         }
 
@@ -615,10 +664,31 @@ namespace BatchIPServer
             RecalculatePreview();
         }
 
-        private void RefreshAdapters()
+        private async Task RefreshAdaptersAsync()
         {
+            if (_isBusy) return;
+            SetBusy(true, "Đang quét danh sách card mạng...");
+            try
+            {
+                await ReloadAdaptersCoreAsync();
+            }
+            catch (Exception ex)
+            {
+                WriteLog("Lỗi tải danh sách card mạng: " + ex.Message, "ERROR");
+            }
+            finally
+            {
+                SetBusy(false, "Sẵn sàng");
+            }
+        }
+
+        private async Task ReloadAdaptersCoreAsync()
+        {
+            ReportProgress("Đang quét danh sách card mạng...", 0, 0);
+            bool includeVirtual = _chkShowVirtual.Checked;
+            var loaded = await Task.Run(() => _net.LoadAdapters(includeVirtual));
             _adapters.Clear();
-            _adapters.AddRange(_net.LoadAdapters(_chkShowVirtual.Checked));
+            _adapters.AddRange(loaded);
             RecalculatePreview();
             var onboardDetails = UpdateOnboardNotification();
             WriteLog("Đã tải " + _adapters.Count + " card mạng.", "INFO");
@@ -857,8 +927,9 @@ namespace BatchIPServer
             _dgv.CurrentCell = _dgv.Rows[newIdx].Cells[1];
         }
 
-        private async System.Threading.Tasks.Task CheckIpConflictsAsync()
+        private async Task CheckIpConflictsAsync()
         {
+            if (_isBusy) return;
             SyncGridEditsToItems();
             var selected = _adapters.Where(a => a.Selected).ToList();
             if (selected.Count == 0)
@@ -867,25 +938,37 @@ namespace BatchIPServer
                 return;
             }
 
-            _btnCheckIp.Enabled = false;
+            SetBusy(true, "Đang ping kiểm tra trùng IP...", 0, selected.Count);
             _btnCheckIp.Text = "Đang Ping...";
             try
             {
-                var conflicts = await _net.CheckIpConflictsAsync(selected, (msg, lvl) => BeginInvoke(new Action(() => WriteLog(msg, lvl))));
+                var conflicts = await _net.CheckIpConflictsAsync(
+                    selected,
+                    WriteLog,
+                    (cur, tot, txt) => ReportProgress(txt, cur, tot));
+
+                SetBusy(false, "Kiểm tra trùng IP hoàn tất");
                 if (conflicts.Count > 0)
                     MessageBox.Show("Phát hiện xung đột / lỗi IP:\r\n\r\n" + string.Join("\r\n", conflicts), "Cảnh báo trùng IP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 else
                     MessageBox.Show("Tất cả " + selected.Count + " IP dự kiến đều trống, không phát hiện thiết bị nào đang chiếm dụng.", "Kiểm tra IP thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+            catch (Exception ex)
+            {
+                WriteLog("Lỗi kiểm tra trùng IP: " + ex.Message, "ERROR");
+                SetBusy(false, "Lỗi kiểm tra trùng IP");
+                MessageBox.Show("Lỗi kiểm tra IP: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
             finally
             {
-                _btnCheckIp.Enabled = true;
                 _btnCheckIp.Text = "Check trùng IP";
+                if (_isBusy) SetBusy(false, "Sẵn sàng");
             }
         }
 
-        private void ApplyConfiguration()
+        private async Task ApplyConfigurationAsync()
         {
+            if (_isBusy) return;
             SyncGridEditsToItems();
             var selected = _adapters.Where(a => a.Selected).ToList();
             if (selected.Count == 0)
@@ -973,57 +1056,76 @@ namespace BatchIPServer
                 MessageBoxIcon.Question);
             if (confirm != DialogResult.Yes) return;
 
-            _btnApply.Enabled = false;
+            bool renameChecked = _chkRename.Checked;
+            var allSnapshot = _adapters.ToList();
+            var selectedSnapshot = selected.ToList();
+            var options = new ApplyOptions
+            {
+                RenameEnabled = renameChecked,
+                SetDns = _chkSetDns.Checked,
+                DnsServers = dnsServers,
+                ClearOldIpAndGw = _chkClearOld.Checked,
+                DisableNetbios = _chkDisableNetbios.Checked,
+                DisableFileSharing = _chkDisableFileShare.Checked,
+                DisableQoS = _chkDisableQoS.Checked,
+                DisableIPv6 = _chkDisableIPv6.Checked,
+                DisablePowerSave = _chkDisablePowerSave.Checked
+            };
+            var cfg = new AppConfig
+            {
+                LastPrefix = renameChecked ? _txtNamePrefix.Text.Trim() : "",
+                SubnetBase = _txtSubnetBase.Text.Trim(),
+                SubnetMask = _cmbSubnetMask.Text,
+                StartOctet = (int)_numStartOctet.Value,
+                Direction = _rbDesc.Checked ? "Down" : "Up",
+                Gateway1 = _txtGw1.Text.Trim(),
+                Gateway2 = _txtGw2.Text.Trim(),
+                Dns1 = _txtDns1.Text.Trim(),
+                Dns2 = _txtDns2.Text.Trim()
+            };
+
+            SetBusy(true, "Đang sao lưu và áp dụng cấu hình...", 0, selectedSnapshot.Count, critical: true);
             _btnApply.Text = "ĐANG ÁP DỤNG...";
-            Application.DoEvents();
 
             try
             {
-                string backupFile = _net.SaveBackup(_backupDir, selected);
+                string backupFile = await Task.Run(() => _net.SaveBackup(_backupDir, selectedSnapshot));
                 WriteLog("Đã sao lưu cấu hình cũ vào: " + backupFile, "INFO");
 
-                var options = new ApplyOptions
-                {
-                    RenameEnabled = _chkRename.Checked,
-                    SetDns = _chkSetDns.Checked,
-                    DnsServers = dnsServers,
-                    ClearOldIpAndGw = _chkClearOld.Checked,
-                    DisableNetbios = _chkDisableNetbios.Checked,
-                    DisableFileSharing = _chkDisableFileShare.Checked,
-                    DisableQoS = _chkDisableQoS.Checked,
-                    DisableIPv6 = _chkDisableIPv6.Checked,
-                    DisablePowerSave = _chkDisablePowerSave.Checked
-                };
+                var result = await Task.Run(() => _net.ApplyConfiguration(
+                    allSnapshot,
+                    selectedSnapshot,
+                    options,
+                    WriteLog,
+                    (cur, tot, txt) => ReportProgress(txt, cur, tot)));
 
-                var result = _net.ApplyConfiguration(_adapters, selected, options, WriteLog);
+                await Task.Run(() => _net.SaveConfig(_configPath, cfg));
 
-                var cfg = new AppConfig
-                {
-                    LastPrefix = _chkRename.Checked ? _txtNamePrefix.Text.Trim() : "",
-                    SubnetBase = _txtSubnetBase.Text.Trim(),
-                    SubnetMask = _cmbSubnetMask.Text,
-                    StartOctet = (int)_numStartOctet.Value,
-                    Direction = _rbDesc.Checked ? "Down" : "Up",
-                    Gateway1 = _txtGw1.Text.Trim(),
-                    Gateway2 = _txtGw2.Text.Trim(),
-                    Dns1 = _txtDns1.Text.Trim(),
-                    Dns2 = _txtDns2.Text.Trim()
-                };
-                _net.SaveConfig(_configPath, cfg);
-
-                RefreshAdapters();
-                if (_chkRename.Checked && result.okCount > 0)
+                await ReloadAdaptersCoreAsync();
+                if (renameChecked && result.okCount > 0)
                 {
                     _txtNamePrefix.Text = GetNextPrefixSuggestion(cfg.LastPrefix, Array.Empty<string>());
                     RecalculatePreview();
+                }
+
+                string pingSummary = "";
+                if (result.okCount > 0)
+                {
+                    ReportProgress("Đang chờ ổn định mạng & test Ping Gateway / 8.8.8.8...", 0, 0);
+                    await Task.Delay(1200);
+
+                    var appliedTargets = BuildAppliedPingTargets(selectedSnapshot);
+                    var pingResults = await _net.TestConnectivityAsync(appliedTargets, 2, 1000, WriteLog);
+                    pingSummary = "\r\n\r\n[KIỂM TRA PING SAU CẤU HÌNH]:\r\n" + FormatPingSummary(pingResults);
                 }
 
                 string onboardMsg = result.onboardNotices.Count > 0
                     ? "\r\n\r\n[THÔNG BÁO CARD ONBOARD] (Bạn hãy tự đổi tên nếu cần):\r\n" + string.Join("\r\n", result.onboardNotices)
                     : "";
 
+                SetBusy(false, "Áp dụng hoàn tất (" + result.okCount + " OK, " + result.errCount + " lỗi)");
                 MessageBox.Show(
-                    "Hoàn tất! Thành công: " + result.okCount + " card | Lỗi: " + result.errCount + " card.\r\nFile sao lưu: " + backupFile + onboardMsg,
+                    "Hoàn tất! Thành công: " + result.okCount + " card | Lỗi: " + result.errCount + " card.\r\nFile sao lưu: " + backupFile + pingSummary + onboardMsg,
                     "Kết quả cấu hình",
                     MessageBoxButtons.OK,
                     result.errCount == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -1031,17 +1133,19 @@ namespace BatchIPServer
             catch (Exception ex)
             {
                 WriteLog("LỖI TỔNG THỂ: " + ex.Message, "ERROR");
+                SetBusy(false, "Lỗi cấu hình");
                 MessageBox.Show("Có lỗi xảy ra: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
-                _btnApply.Enabled = true;
                 _btnApply.Text = "ÁP DỤNG";
+                if (_isBusy) SetBusy(false, "Sẵn sàng");
             }
         }
 
-        private void RollbackLastBackup()
+        private async Task RollbackLastBackupAsync()
         {
+            if (_isBusy) return;
             string latest = Path.Combine(_backupDir, "latest_backup.json");
             if (!File.Exists(latest))
             {
@@ -1051,21 +1155,29 @@ namespace BatchIPServer
             if (MessageBox.Show("Khôi phục lại cấu hình trước đó từ:\r\n" + latest + " ?", "Xác nhận Rollback", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
+            SetBusy(true, "Đang khôi phục cấu hình (Rollback)...", 0, 0, critical: true);
             try
             {
-                _net.RollbackFromFile(latest, WriteLog);
-                RefreshAdapters();
+                await Task.Run(() => _net.RollbackFromFile(latest, WriteLog, (cur, tot, txt) => ReportProgress(txt, cur, tot)));
+                await ReloadAdaptersCoreAsync();
+                SetBusy(false, "Đã khôi phục cấu hình trước đó");
                 MessageBox.Show("Đã khôi phục cấu hình trước đó!", "Rollback thành công");
             }
             catch (Exception ex)
             {
                 WriteLog("Lỗi Rollback: " + ex.Message, "ERROR");
+                SetBusy(false, "Lỗi Rollback");
                 MessageBox.Show("Lỗi Rollback: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (_isBusy) SetBusy(false, "Sẵn sàng");
             }
         }
 
-        private async System.Threading.Tasks.Task BlinkSelectedAdapterAsync()
+        private async Task BlinkSelectedAdapterAsync()
         {
+            if (_isBusy) return;
             if (_dgv.SelectedRows.Count == 0)
             {
                 MessageBox.Show("Hãy chọn 1 card mạng để nháy cổng (Tắt -> Bật lại).", "Thông báo");
@@ -1075,22 +1187,190 @@ namespace BatchIPServer
             if (MessageBox.Show("Tắt card '" + it.Name + "' (" + it.Description + ") trong 2 giây rồi bật lại để nhận biết đèn cổng switch?", "Nháy cổng mạng", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
+            SetBusy(true, "Đang nháy cổng '" + it.Name + "'...");
             try
             {
                 WriteLog("Đang nháy cổng '" + it.Name + "'...", "INFO");
                 await _net.BlinkAdapterAsync(it.InterfaceIndex);
-                RefreshAdapters();
+                await ReloadAdaptersCoreAsync();
                 WriteLog("Đã bật lại '" + it.Name + "'.", "OK");
             }
             catch (Exception ex)
             {
                 WriteLog("Lỗi nháy cổng '" + it.Name + "': " + ex.Message, "ERROR");
             }
+            finally
+            {
+                SetBusy(false, "Sẵn sàng");
+            }
+        }
+
+        private async Task TestConnectivityAsync()
+        {
+            if (_isBusy) return;
+            var targets = BuildPingTargets();
+
+            SetBusy(true, "Đang Test Ping Gateway & 8.8.8.8...", 0, 0);
+            _btnTestPing.Text = "Đang Ping...";
+            try
+            {
+                WriteLog("--- Bắt đầu Test Ping thông mạng ---", "INFO");
+                var results = await _net.TestConnectivityAsync(targets, 3, 1000, WriteLog);
+
+                bool allOk = results.All(r => r.Reachable);
+                SetBusy(false, allOk ? "Ping thông mạng: Tất cả đạt" : "Ping hoàn tất (có mục không phản hồi)");
+                MessageBox.Show(
+                    "Kết quả kiểm tra thông mạng:\r\n\r\n" + FormatPingSummary(results),
+                    "Test Ping Gateway & 8.8.8.8",
+                    MessageBoxButtons.OK,
+                    allOk ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                WriteLog("Lỗi Test Ping: " + ex.Message, "ERROR");
+                SetBusy(false, "Lỗi Test Ping");
+                MessageBox.Show("Lỗi Test Ping: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _btnTestPing.Text = "Test Ping mạng";
+                if (_isBusy) SetBusy(false, "Sẵn sàng");
+            }
+        }
+
+        private List<PingTarget> BuildPingTargets()
+        {
+            var targets = new List<PingTarget>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void AddTarget(string label, string addr)
+            {
+                string trimmed = (addr ?? "").Trim();
+                if (NetworkService.IsValidIPv4(trimmed) && seen.Add(trimmed))
+                    targets.Add(new PingTarget { Label = label, Address = trimmed });
+            }
+
+            AddTarget("Gateway 1", _txtGw1.Text);
+            AddTarget("Gateway 2", _txtGw2.Text);
+
+            var activeAdapters = _adapters.Any(a => a.Selected)
+                ? _adapters.Where(a => a.Selected)
+                : _adapters.Where(a => a.Status == "Up");
+
+            foreach (var adapter in activeAdapters)
+            {
+                foreach (string gw in adapter.CurrentGWs)
+                    AddTarget("Gateway đang dùng", gw);
+            }
+
+            AddTarget("Internet (8.8.8.8)", "8.8.8.8");
+            return targets;
+        }
+
+        private static List<PingTarget> BuildAppliedPingTargets(IList<AdapterItem> selectedSnapshot)
+        {
+            var targets = new List<PingTarget>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int gwIdx = 1;
+
+            foreach (var it in selectedSnapshot)
+            {
+                string gw = (it.NewGateway ?? "").Trim();
+                if (NetworkService.IsValidIPv4(gw) && seen.Add(gw))
+                    targets.Add(new PingTarget { Label = "Gateway " + gwIdx++, Address = gw });
+            }
+
+            if (seen.Add("8.8.8.8"))
+                targets.Add(new PingTarget { Label = "Internet (8.8.8.8)", Address = "8.8.8.8" });
+
+            return targets;
+        }
+
+        private static string FormatPingSummary(IList<PingTargetResult> results)
+        {
+            return string.Join("\r\n", results.Select(r =>
+                r.Reachable
+                    ? " ✓ " + r.Label + " (" + r.Address + "): THÔNG (" + r.Received + "/" + r.Sent + " gói, TB " + r.AvgMs + "ms, min " + r.MinMs + "ms / max " + r.MaxMs + "ms)"
+                    : " ✗ " + r.Label + " (" + r.Address + "): KHÔNG PHẢN HỒI (0/" + r.Sent + " gói - " + r.LastStatus + ")"));
+        }
+
+        private void SetBusy(bool busy, string statusText = null, int current = 0, int total = 0, bool critical = false)
+        {
+            _isBusy = busy;
+            _isCriticalBusy = busy && critical;
+
+            if (_pnlTop != null) _pnlTop.Enabled = !busy;
+            if (_flwToolbarBtns != null) _flwToolbarBtns.Enabled = !busy;
+            if (_dgv != null) _dgv.Enabled = !busy;
+
+            if (!busy)
+                UpdateInputStates();
+
+            if (_lblStatus != null && statusText != null)
+                _lblStatus.Text = statusText;
+
+            if (_prgStatus != null)
+            {
+                _prgStatus.Visible = busy;
+                if (busy)
+                {
+                    if (total > 0)
+                    {
+                        _prgStatus.Style = ProgressBarStyle.Continuous;
+                        _prgStatus.Maximum = total;
+                        _prgStatus.Value = Math.Max(0, Math.Min(total, current));
+                    }
+                    else
+                    {
+                        _prgStatus.Style = ProgressBarStyle.Marquee;
+                        _prgStatus.MarqueeAnimationSpeed = 30;
+                    }
+                }
+                else
+                {
+                    _prgStatus.Style = ProgressBarStyle.Continuous;
+                    _prgStatus.Value = 0;
+                }
+            }
+        }
+
+        private void ReportProgress(string statusText, int current, int total)
+        {
+            if (this.IsDisposed || !this.IsHandleCreated) return;
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(() => ReportProgress(statusText, current, total)));
+                return;
+            }
+
+            if (_lblStatus != null && !string.IsNullOrEmpty(statusText))
+                _lblStatus.Text = statusText;
+
+            if (_prgStatus != null && _prgStatus.Visible)
+            {
+                if (total > 0)
+                {
+                    if (_prgStatus.Style != ProgressBarStyle.Continuous)
+                        _prgStatus.Style = ProgressBarStyle.Continuous;
+                    _prgStatus.Maximum = total;
+                    _prgStatus.Value = Math.Max(0, Math.Min(total, current));
+                }
+                else if (_prgStatus.Style != ProgressBarStyle.Marquee)
+                {
+                    _prgStatus.Style = ProgressBarStyle.Marquee;
+                    _prgStatus.MarqueeAnimationSpeed = 30;
+                }
+            }
         }
 
         private void WriteLog(string message, string level)
         {
-            if (_txtLog == null || _txtLog.IsDisposed) return;
+            if (_txtLog == null || _txtLog.IsDisposed || !this.IsHandleCreated) return;
+            if (_txtLog.InvokeRequired)
+            {
+                _txtLog.BeginInvoke(new Action(() => WriteLog(message, level)));
+                return;
+            }
             _txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "][" + level + "] " + message + "\r\n");
             _txtLog.SelectionStart = _txtLog.TextLength;
             _txtLog.ScrollToCaret();
