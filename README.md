@@ -5,6 +5,8 @@ Tool cấu hình IP card mạng hàng loạt cho **Server Phòng Net** trên Win
 ## Tính năng chính
 - Tự động lọc card vật lý, ưu tiên hiển thị card `Up` và tốc độ cao (`1 Gbps` / `10 Gbps`), hỗ trợ đổi thứ tự và nháy cổng nhận diện NIC.
 - Nhận diện card **Onboard** và hiển thị thông báo riêng, kèm nút mở nhanh `ncpa.cpl`.
+- Chọn **Card Onboard / Card gốc Server (CCU)** để gán IP gốc cố định (preset nhanh `.200`, `.250`, `.254`) kèm tiền tố tên riêng (`on200`, `ccu250`...), tự động bỏ qua IP gốc khi đánh số cho các card rời còn lại (`v1.2`).
+- Hỗ trợ thu gọn/mở rộng cột **Phần cứng NIC** (bằng nút **Thu gọn NIC** hoặc kéo trực tiếp ở chế độ toàn màn hình) và kích thước cửa sổ mặc định hiển thị trọn bảng (`v1.2`).
 - Đặt IP hàng loạt theo dải (`192.168.1.`, `192.168.254.` hoặc tự nhập) với preset tăng dần (`.200, .201...`) và giảm dần (`.253, .252...`).
 - Đổi tên card theo IP kèm xoay vòng tiền tố (`z` → `x` → `c`...) và đổi tên 2 pha chống lỗi trùng tên Windows.
 - Hỗ trợ **1 hoặc 2 Gateway** linh hoạt (chung 1 Gateway, chỉ card đầu, chia nửa, xen kẽ, hoặc chỉnh tay từng card + `Metric`).

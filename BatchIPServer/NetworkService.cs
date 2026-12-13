@@ -52,6 +52,8 @@ namespace BatchIPServer
                 if (loaded.Gateway2 == null) loaded.Gateway2 = "";
                 if (loaded.Dns1 == null) loaded.Dns1 = def.Dns1;
                 if (loaded.Dns2 == null) loaded.Dns2 = def.Dns2;
+                if (loaded.OnboardRootOctet < 1 || loaded.OnboardRootOctet > 254) loaded.OnboardRootOctet = def.OnboardRootOctet;
+                if (loaded.OnboardRootPrefix == null) loaded.OnboardRootPrefix = def.OnboardRootPrefix;
                 return loaded;
             }
             catch

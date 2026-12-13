@@ -39,12 +39,14 @@ namespace BatchIPServer
 
         // Controls
         private GroupBox _gbIp, _gbNet, _gbOpt;
-        private TextBox _txtSubnetBase, _txtNamePrefix, _txtGw1, _txtGw2, _txtDns1, _txtDns2, _txtLog;
-        private ComboBox _cmbSubnetMask, _cmbGwMode;
-        private NumericUpDown _numStartOctet;
+        private TextBox _txtSubnetBase, _txtNamePrefix, _txtGw1, _txtGw2, _txtDns1, _txtDns2, _txtLog, _txtOnboardPrefix;
+        private ComboBox _cmbSubnetMask, _cmbGwMode, _cmbOnboardCard;
+        private NumericUpDown _numStartOctet, _numOnboardOctet;
         private RadioButton _rbAsc, _rbDesc;
-        private CheckBox _chkRename, _chkSetDns, _chkClearOld, _chkDisableNetbios, _chkDisableFileShare, _chkDisableQoS, _chkDisableIPv6, _chkDisablePowerSave, _chkShowVirtual;
+        private CheckBox _chkRename, _chkSetDns, _chkClearOld, _chkDisableNetbios, _chkDisableFileShare, _chkDisableQoS, _chkDisableIPv6, _chkDisablePowerSave, _chkShowVirtual, _chkOnboardRoot;
         private Button _btnNextPrefix, _btnResetDns, _btnTestPing, _btnCheckIp, _btnRollback, _btnRefresh, _btnApply;
+        private Button _btnRoot200, _btnRoot250, _btnRoot254, _btnToggleDescCol;
+        private bool _isDescCollapsed;
         private Panel _pnlTop, _pnlOnboard, _pnlStatus;
         private FlowLayoutPanel _flwToolbarBtns;
         private Label _lblSummary, _lblOnboardAlert, _lblStatus;
@@ -52,6 +54,13 @@ namespace BatchIPServer
         private ToolTip _toolTip;
         private SplitContainer _splitMain;
         private DataGridView _dgv;
+
+        private sealed class AdapterChoiceItem
+        {
+            public int InterfaceIndex { get; set; }
+            public string Display { get; set; } = "";
+            public override string ToString() => Display;
+        }
 
         public MainForm()
         {
@@ -62,8 +71,8 @@ namespace BatchIPServer
             }
 
             var workArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            int targetW = Math.Min(D(1220), (int)(workArea.Width * 0.90));
-            int targetH = Math.Min(D(760), (int)(workArea.Height * 0.90));
+            int targetW = Math.Min(D(1480), (int)(workArea.Width * 0.94));
+            int targetH = Math.Min(D(860), (int)(workArea.Height * 0.92));
             this.MinimumSize = new Size(Math.Min(D(1020), workArea.Width - 20), Math.Min(D(620), workArea.Height - 20));
             this.Size = new Size(targetW, targetH);
             CenterOnScreen(workArea);
@@ -369,9 +378,11 @@ namespace BatchIPServer
             var btnMoveDown = MakeAutoToolbarButton("Xuống thứ tự", regularFont);
             var btnBlink = MakeAutoToolbarButton("Nháy cổng NIC", regularFont);
             var btnOpenNcpa = MakeAutoToolbarButton("Mở Network Connections", regularFont);
+            _btnToggleDescCol = MakeAutoToolbarButton("Thu gọn NIC", regularFont);
+            _toolTip.SetToolTip(_btnToggleDescCol, "Thu gọn hoặc mở rộng cột Phần cứng NIC (hoặc kéo trực tiếp viền tiêu đề cột)");
             _flwToolbarBtns.Controls.AddRange(new Control[]
             {
-                btnSelectAll, btnSelectUp, btnUnselectAll, btnMoveUp, btnMoveDown, btnBlink, btnOpenNcpa
+                btnSelectAll, btnSelectUp, btnUnselectAll, btnMoveUp, btnMoveDown, btnBlink, btnOpenNcpa, _btnToggleDescCol
             });
             tlpToolbar.Controls.Add(_flwToolbarBtns, 0, 0);
 
@@ -387,14 +398,25 @@ namespace BatchIPServer
             };
             tlpToolbar.Controls.Add(_lblSummary, 1, 0);
 
-            // --- Onboard Notification Banner ---
+            // --- Onboard Notification Banner & Server Root IP Selector ---
             _pnlOnboard = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = D(34),
-                Padding = new Padding(D(16), D(6), D(16), D(4)),
+                Height = D(66),
+                Padding = new Padding(D(16), D(4), D(16), D(4)),
                 BackColor = Color.FromArgb(255, 244, 206)
             };
+            var tlpOnboard = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0)
+            };
+            tlpOnboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            tlpOnboard.RowStyles.Add(new RowStyle(SizeType.Absolute, D(22)));
+            tlpOnboard.RowStyles.Add(new RowStyle(SizeType.Absolute, D(32)));
+
             _lblOnboardAlert = new Label
             {
                 Dock = DockStyle.Fill,
@@ -404,7 +426,79 @@ namespace BatchIPServer
                 ForeColor = Color.FromArgb(133, 77, 14),
                 Text = "Đang quét card Onboard..."
             };
-            _pnlOnboard.Controls.Add(_lblOnboardAlert);
+            tlpOnboard.Controls.Add(_lblOnboardAlert, 0, 0);
+
+            var flwOnboardRoot = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                WrapContents = false,
+                Margin = new Padding(0),
+                Padding = new Padding(0, D(2), 0, 0)
+            };
+            _chkOnboardRoot = new CheckBox
+            {
+                Text = "Đặt IP gốc Server (CCU):",
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(20, 45, 85),
+                Checked = _savedCfg.OnboardRootEnabled,
+                AutoSize = true,
+                Margin = new Padding(0, D(4), D(6), 0)
+            };
+            _cmbOnboardCard = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = regularFont,
+                Width = D(220),
+                Margin = new Padding(0, D(1), D(10), 0)
+            };
+            var lblRootOctet = new Label
+            {
+                Text = "IP gốc (.x):",
+                Font = regularFont,
+                ForeColor = Color.Black,
+                AutoSize = true,
+                Margin = new Padding(0, D(5), D(4), 0)
+            };
+            _numOnboardOctet = new NumericUpDown
+            {
+                Minimum = 1,
+                Maximum = 254,
+                Value = Math.Max(1, Math.Min(254, _savedCfg.OnboardRootOctet)),
+                Font = regularFont,
+                Width = D(54),
+                Margin = new Padding(0, D(2), D(6), 0)
+            };
+            _btnRoot200 = MakeFlatButton(".200", 0, 0, D(44), D(24), regularFont);
+            _btnRoot200.Margin = new Padding(0, D(1), D(4), 0);
+            _btnRoot250 = MakeFlatButton(".250", 0, 0, D(44), D(24), regularFont);
+            _btnRoot250.Margin = new Padding(0, D(1), D(4), 0);
+            _btnRoot254 = MakeFlatButton(".254", 0, 0, D(44), D(24), regularFont);
+            _btnRoot254.Margin = new Padding(0, D(1), D(10), 0);
+
+            var lblRootPrefix = new Label
+            {
+                Text = "Tên:",
+                Font = regularFont,
+                ForeColor = Color.Black,
+                AutoSize = true,
+                Margin = new Padding(0, D(5), D(4), 0)
+            };
+            _txtOnboardPrefix = new TextBox
+            {
+                Text = _savedCfg.OnboardRootPrefix,
+                Font = regularFont,
+                Width = D(52),
+                Margin = new Padding(0, D(2), 0, 0)
+            };
+            _toolTip.SetToolTip(_txtOnboardPrefix, "Tiền tố riêng cho card gốc (VD: on -> on200, ccu -> ccu200). Để trống để giữ tên gốc.");
+
+            flwOnboardRoot.Controls.AddRange(new Control[]
+            {
+                _chkOnboardRoot, _cmbOnboardCard, lblRootOctet, _numOnboardOctet,
+                _btnRoot200, _btnRoot250, _btnRoot254, lblRootPrefix, _txtOnboardPrefix
+            });
+            tlpOnboard.Controls.Add(flwOnboardRoot, 0, 1);
+            _pnlOnboard.Controls.Add(tlpOnboard);
 
             // --- Workspace SplitContainer ---
             var pnlWorkspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(D(14), D(6), D(14), D(10)) };
@@ -426,6 +520,7 @@ namespace BatchIPServer
                 Dock = DockStyle.Fill,
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
+                AllowUserToResizeColumns = true,
                 RowHeadersVisible = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
                 MultiSelect = false,
@@ -448,9 +543,9 @@ namespace BatchIPServer
 
             _dgv.Columns.Add(new DataGridViewCheckBoxColumn { Name = "colSelect", HeaderText = "Chọn", Width = D(50) });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCurrName", HeaderText = "Tên hiện tại", Width = D(95), ReadOnly = true });
-            _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colType", HeaderText = "Loại card", Width = D(84), ReadOnly = true });
+            _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colType", HeaderText = "Loại card", Width = D(104), ReadOnly = true });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colInfo", HeaderText = "Trạng thái · Tốc độ", Width = D(135), ReadOnly = true });
-            _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colDesc", HeaderText = "Phần cứng NIC", MinimumWidth = D(170), ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
+            _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colDesc", HeaderText = "Phần cứng NIC", Width = D(220), MinimumWidth = D(60), ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Resizable = DataGridViewTriState.True });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCurrIp", HeaderText = "IP hiện tại", Width = D(138), ReadOnly = true });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colNewName", HeaderText = "Tên mới", Width = D(82) });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colNewIP", HeaderText = "IP mới", Width = D(118) });
@@ -551,6 +646,10 @@ namespace BatchIPServer
             btnOpenNcpa.Click += (s, e) => { try { Process.Start("ncpa.cpl"); } catch (Exception ex) { WriteLog("Không mở được ncpa.cpl: " + ex.Message, "WARN"); } };
             btnOpenBackup.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + _backupDir + "\""); } catch { } };
             btnClearLog.Click += (s, e) => _txtLog.Clear();
+            _btnToggleDescCol.Click += (s, e) => ToggleDescColumnWidth();
+            _btnRoot200.Click += (s, e) => { _numOnboardOctet.Value = 200; RecalculatePreview(); };
+            _btnRoot250.Click += (s, e) => { _numOnboardOctet.Value = 250; RecalculatePreview(); };
+            _btnRoot254.Click += (s, e) => { _numOnboardOctet.Value = 254; RecalculatePreview(); };
         }
 
         private void WireEvents()
@@ -581,6 +680,21 @@ namespace BatchIPServer
             _chkSetDns.CheckedChanged += (s, e) => RecalculatePreview();
             _txtDns1.TextChanged += (s, e) => RecalculatePreview();
             _txtDns2.TextChanged += (s, e) => RecalculatePreview();
+
+            _chkOnboardRoot.CheckedChanged += (s, e) =>
+            {
+                if (_suppressEvents) return;
+                if (_chkOnboardRoot.Checked) EnsureSelectedOnboardRootChecked();
+                RecalculatePreview();
+            };
+            _cmbOnboardCard.SelectedIndexChanged += (s, e) =>
+            {
+                if (_suppressEvents) return;
+                if (_chkOnboardRoot.Checked) EnsureSelectedOnboardRootChecked();
+                RecalculatePreview();
+            };
+            _numOnboardOctet.ValueChanged += (s, e) => RecalculatePreview();
+            _txtOnboardPrefix.TextChanged += (s, e) => RecalculatePreview();
 
             _chkShowVirtual.CheckedChanged += async (s, e) => await RefreshAdaptersAsync();
             _btnRefresh.Click += async (s, e) => await RefreshAdaptersAsync();
@@ -644,7 +758,7 @@ namespace BatchIPServer
                 await RefreshAdaptersAsync();
                 _txtNamePrefix.Text = GetNextPrefixSuggestion(_savedCfg.LastPrefix, _adapters.Select(a => a.Name).ToArray());
                 RecalculatePreview();
-                WriteLog("BatchIP Server v1.1 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
+                WriteLog("BatchIP Server v1.2 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
             };
         }
 
@@ -689,6 +803,7 @@ namespace BatchIPServer
             var loaded = await Task.Run(() => _net.LoadAdapters(includeVirtual));
             _adapters.Clear();
             _adapters.AddRange(loaded);
+            PopulateOnboardCardCombo();
             RecalculatePreview();
             var onboardDetails = UpdateOnboardNotification();
             WriteLog("Đã tải " + _adapters.Count + " card mạng.", "INFO");
@@ -716,6 +831,95 @@ namespace BatchIPServer
             return new List<string>();
         }
 
+        private void PopulateOnboardCardCombo()
+        {
+            if (_cmbOnboardCard == null) return;
+            int prevIdx = (_cmbOnboardCard.SelectedItem is AdapterChoiceItem prev) ? prev.InterfaceIndex : -1;
+
+            _suppressEvents = true;
+            try
+            {
+                _cmbOnboardCard.Items.Clear();
+                var ordered = _adapters
+                    .OrderByDescending(a => a.IsOnboard)
+                    .ThenBy(a => a.Status == "Up" ? 0 : 1)
+                    .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                foreach (var a in ordered)
+                {
+                    string tag = a.IsOnboard ? "[ONBOARD] " : "[Card rời] ";
+                    _cmbOnboardCard.Items.Add(new AdapterChoiceItem
+                    {
+                        InterfaceIndex = a.InterfaceIndex,
+                        Display = tag + a.Name + " (" + a.CurrentIPText + ")"
+                    });
+                }
+
+                if (_cmbOnboardCard.Items.Count == 0) return;
+
+                int targetIdx = -1;
+                if (prevIdx > 0)
+                {
+                    for (int i = 0; i < _cmbOnboardCard.Items.Count; i++)
+                    {
+                        if (((AdapterChoiceItem)_cmbOnboardCard.Items[i]).InterfaceIndex == prevIdx)
+                        {
+                            targetIdx = i;
+                            break;
+                        }
+                    }
+                }
+                if (targetIdx < 0)
+                {
+                    var preferred = _adapters.FirstOrDefault(a => a.IsOnboard && a.Status == "Up")
+                        ?? _adapters.FirstOrDefault(a => a.IsOnboard)
+                        ?? _adapters.FirstOrDefault(a => a.Status == "Up")
+                        ?? _adapters.FirstOrDefault();
+                    if (preferred != null)
+                    {
+                        for (int i = 0; i < _cmbOnboardCard.Items.Count; i++)
+                        {
+                            if (((AdapterChoiceItem)_cmbOnboardCard.Items[i]).InterfaceIndex == preferred.InterfaceIndex)
+                            {
+                                targetIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+                _cmbOnboardCard.SelectedIndex = targetIdx >= 0 ? targetIdx : 0;
+            }
+            finally
+            {
+                _suppressEvents = false;
+            }
+        }
+
+        private int GetSelectedOnboardRootIndex()
+        {
+            if (_chkOnboardRoot == null || !_chkOnboardRoot.Checked || _cmbOnboardCard == null)
+                return -1;
+            return (_cmbOnboardCard.SelectedItem is AdapterChoiceItem item) ? item.InterfaceIndex : -1;
+        }
+
+        private void EnsureSelectedOnboardRootChecked()
+        {
+            int idx = GetSelectedOnboardRootIndex();
+            if (idx <= 0) return;
+            var card = _adapters.FirstOrDefault(a => a.InterfaceIndex == idx);
+            if (card != null) card.Selected = true;
+        }
+
+        private void ToggleDescColumnWidth()
+        {
+            var col = _dgv?.Columns["colDesc"];
+            if (col == null) return;
+            _isDescCollapsed = !_isDescCollapsed;
+            col.Width = _isDescCollapsed ? D(80) : D(240);
+            _btnToggleDescCol.Text = _isDescCollapsed ? "Mở rộng NIC" : "Thu gọn NIC";
+        }
+
         private void RecalculatePreview()
         {
             if (_suppressEvents) return;
@@ -737,6 +941,10 @@ namespace BatchIPServer
             string gw2 = _txtGw2.Text.Trim();
             int gwModeIdx = _cmbGwMode.SelectedIndex;
 
+            int rootIfIndex = GetSelectedOnboardRootIndex();
+            int rootOctet = (int)_numOnboardOctet.Value;
+            string obPrefix = _txtOnboardPrefix.Text.Trim();
+
             string dnsText = "(Giữ nguyên)";
             if (_chkSetDns.Checked)
             {
@@ -744,8 +952,30 @@ namespace BatchIPServer
                 dnsText = string.Join(", ", d);
             }
 
-            int selCount = _adapters.Count(a => a.Selected);
-            int selPos = 0;
+            foreach (var item in _adapters)
+                item.IsServerRoot = false;
+
+            var rootAdapter = (rootIfIndex > 0)
+                ? _adapters.FirstOrDefault(a => a.InterfaceIndex == rootIfIndex && a.Selected)
+                : null;
+
+            if (rootAdapter != null)
+            {
+                rootAdapter.IsServerRoot = true;
+                rootAdapter.NewIP = (baseSub != null) ? (baseSub + "." + rootOctet) : "NGOÀI DẢI (1-254)";
+                rootAdapter.PrefixLength = prefixLen;
+                rootAdapter.NewName = (renameOn && !string.IsNullOrWhiteSpace(obPrefix))
+                    ? (obPrefix + rootOctet)
+                    : rootAdapter.Name;
+                if (gwModeIdx != 4)
+                    rootAdapter.GwRole = "Gateway 1";
+                rootAdapter.NewGateway = ResolveGatewayForRow(rootAdapter.GwRole, gw1, gw2);
+                rootAdapter.NewDNS = dnsText;
+            }
+
+            int otherCount = _adapters.Count(a => a.Selected && a != rootAdapter);
+            int otherPos = 0;
+            int nextOctet = startOctet;
 
             foreach (var item in _adapters)
             {
@@ -758,7 +988,15 @@ namespace BatchIPServer
                     continue;
                 }
 
-                int octet = startOctet + selPos * step;
+                if (item == rootAdapter)
+                    continue;
+
+                while (rootAdapter != null && nextOctet == rootOctet)
+                    nextOctet += step;
+
+                int octet = nextOctet;
+                nextOctet += step;
+
                 item.NewIP = (octet >= 1 && octet <= 254 && baseSub != null) ? (baseSub + "." + octet) : "NGOÀI DẢI (1-254)";
                 item.PrefixLength = prefixLen;
                 item.NewName = (renameOn && !string.IsNullOrWhiteSpace(namePrefix) && octet >= 1 && octet <= 254)
@@ -768,19 +1006,19 @@ namespace BatchIPServer
                 switch (gwModeIdx)
                 {
                     case 0: item.GwRole = "Gateway 1"; break;
-                    case 1: item.GwRole = selPos == 0 ? "Gateway 1" : "Không"; break;
+                    case 1: item.GwRole = (rootAdapter == null && otherPos == 0) ? "Gateway 1" : "Không"; break;
                     case 2:
-                        int half = (int)Math.Ceiling(selCount / 2.0);
-                        item.GwRole = selPos < half ? "Gateway 1" : "Gateway 2";
+                        int half = (int)Math.Ceiling(otherCount / 2.0);
+                        item.GwRole = otherPos < half ? "Gateway 1" : "Gateway 2";
                         break;
                     case 3:
-                        item.GwRole = (selPos % 2 == 0) ? "Gateway 1" : "Gateway 2";
+                        item.GwRole = (otherPos % 2 == 0) ? "Gateway 1" : "Gateway 2";
                         break;
                 }
 
                 item.NewGateway = ResolveGatewayForRow(item.GwRole, gw1, gw2);
                 item.NewDNS = dnsText;
-                selPos++;
+                otherPos++;
             }
 
             SyncItemsToGrid();
@@ -800,7 +1038,7 @@ namespace BatchIPServer
                     int rowIdx = _dgv.Rows.Add(
                         item.Selected,
                         item.Name,
-                        item.IsOnboard ? "ONBOARD" : "Card rời",
+                        item.IsServerRoot ? (item.IsOnboard ? "GỐC · ONBOARD" : "GỐC (CCU)") : (item.IsOnboard ? "ONBOARD" : "Card rời"),
                         item.Status + " · " + item.LinkSpeedText,
                         item.Description,
                         item.CurrentIPText,
@@ -826,7 +1064,13 @@ namespace BatchIPServer
                         row.Cells["colInfo"].Style.ForeColor = Color.Gray;
                     }
 
-                    if (item.IsOnboard)
+                    if (item.IsServerRoot)
+                    {
+                        row.Cells["colType"].Style.BackColor = Color.FromArgb(219, 234, 254);
+                        row.Cells["colType"].Style.ForeColor = Color.FromArgb(0, 82, 164);
+                        row.Cells["colType"].Style.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+                    }
+                    else if (item.IsOnboard)
                     {
                         row.Cells["colType"].Style.BackColor = Color.FromArgb(255, 244, 206);
                         row.Cells["colType"].Style.ForeColor = Color.FromArgb(154, 91, 0);
@@ -891,8 +1135,13 @@ namespace BatchIPServer
             }
             else
             {
-                string range = sel.Count == 1 ? sel[0].NewIP : (sel[0].NewIP + " -> " + sel[sel.Count - 1].NewIP);
-                _lblSummary.Text = "Đã chọn: " + sel.Count + " / " + _adapters.Count + " card  |  Dải IP: " + range;
+                var others = sel.Where(a => !a.IsServerRoot).ToList();
+                string range = others.Count == 0
+                    ? sel[0].NewIP
+                    : (others.Count == 1 ? others[0].NewIP : (others[0].NewIP + " -> " + others[others.Count - 1].NewIP));
+                var rootCard = sel.FirstOrDefault(a => a.IsServerRoot);
+                string rootText = rootCard != null ? ("  |  IP gốc: " + rootCard.NewIP) : "";
+                _lblSummary.Text = "Đã chọn: " + sel.Count + " / " + _adapters.Count + " card  |  Dải IP: " + range + rootText;
                 _lblSummary.ForeColor = _clrPrimary;
             }
         }
@@ -904,6 +1153,14 @@ namespace BatchIPServer
             _txtDns1.Enabled = _chkSetDns.Checked;
             _txtDns2.Enabled = _chkSetDns.Checked;
             _btnResetDns.Enabled = _chkSetDns.Checked;
+
+            bool rootOn = _chkOnboardRoot != null && _chkOnboardRoot.Checked;
+            if (_cmbOnboardCard != null) _cmbOnboardCard.Enabled = rootOn;
+            if (_numOnboardOctet != null) _numOnboardOctet.Enabled = rootOn;
+            if (_btnRoot200 != null) _btnRoot200.Enabled = rootOn;
+            if (_btnRoot250 != null) _btnRoot250.Enabled = rootOn;
+            if (_btnRoot254 != null) _btnRoot254.Enabled = rootOn;
+            if (_txtOnboardPrefix != null) _txtOnboardPrefix.Enabled = rootOn && _chkRename.Checked;
         }
 
         private void SwapAdapterOrder(int direction)
@@ -1035,7 +1292,9 @@ namespace BatchIPServer
             {
                 string gwStr = string.IsNullOrWhiteSpace(it.NewGateway) ? "Không Gateway" : ("Gateway " + it.NewGateway);
                 string nmStr = _chkRename.Checked ? (" -> [" + it.NewName + "]") : "";
-                string onStr = it.IsOnboard ? " [CARD ONBOARD]" : "";
+                string onStr = it.IsServerRoot
+                    ? " [IP GỐC SERVER]"
+                    : (it.IsOnboard ? " [CARD ONBOARD]" : "");
                 return " - " + it.Name + nmStr + " : " + it.NewIP + "/" + it.PrefixLength + " (" + gwStr + ")" + onStr;
             }));
 
@@ -1081,7 +1340,10 @@ namespace BatchIPServer
                 Gateway1 = _txtGw1.Text.Trim(),
                 Gateway2 = _txtGw2.Text.Trim(),
                 Dns1 = _txtDns1.Text.Trim(),
-                Dns2 = _txtDns2.Text.Trim()
+                Dns2 = _txtDns2.Text.Trim(),
+                OnboardRootEnabled = _chkOnboardRoot != null && _chkOnboardRoot.Checked,
+                OnboardRootOctet = _numOnboardOctet != null ? (int)_numOnboardOctet.Value : 200,
+                OnboardRootPrefix = _txtOnboardPrefix != null ? _txtOnboardPrefix.Text.Trim() : "on"
             };
 
             SetBusy(true, "Đang sao lưu và áp dụng cấu hình...", 0, selectedSnapshot.Count, critical: true);
@@ -1478,6 +1740,7 @@ namespace BatchIPServer
             _isCriticalBusy = busy && critical;
 
             if (_pnlTop != null) _pnlTop.Enabled = !busy;
+            if (_pnlOnboard != null) _pnlOnboard.Enabled = !busy;
             if (_flwToolbarBtns != null) _flwToolbarBtns.Enabled = !busy;
             if (_dgv != null) _dgv.Enabled = !busy;
 

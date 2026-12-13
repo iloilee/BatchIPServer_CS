@@ -26,6 +26,7 @@ namespace BatchIPServer
         public bool FileShareEnabled { get; set; } = true;
         public bool QoSEnabled { get; set; } = true;
         public int BusNumber { get; set; } = 999;
+        public bool IsServerRoot { get; set; }
 
         // Các trường xem trước (Preview)
         public string NewName { get; set; } = "";
@@ -48,6 +49,9 @@ namespace BatchIPServer
         public string Gateway2 { get; set; } = "";
         public string Dns1 { get; set; } = "8.8.8.8";
         public string Dns2 { get; set; } = "8.8.4.4";
+        public bool OnboardRootEnabled { get; set; } = false;
+        public int OnboardRootOctet { get; set; } = 200;
+        public string OnboardRootPrefix { get; set; } = "on";
     }
 
     public sealed class AdapterBackupItem

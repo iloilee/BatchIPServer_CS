@@ -18,10 +18,10 @@ namespace BatchIPServer
             this.components = new System.ComponentModel.Container();
             this.SuspendLayout();
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
-            this.ClientSize = new System.Drawing.Size(1200, 740);
+            this.ClientSize = new System.Drawing.Size(1460, 840);
             this.Name = "MainForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
-            this.Text = "BatchIP Server v1.1 - Cấu Hình IP, Gateway, DNS & Tối Ưu Card Mạng Server Phòng Net";
+            this.Text = "BatchIP Server v1.2 - Cấu Hình IP, Gateway, DNS & Tối Ưu Card Mạng Server Phòng Net";
             this.ResumeLayout(false);
         }
     }
