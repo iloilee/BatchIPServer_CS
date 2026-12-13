@@ -11,6 +11,8 @@ Tool cấu hình IP card mạng hàng loạt cho **Server Phòng Net** trên Win
 - Đổi tên card theo IP kèm xoay vòng tiền tố (`z` → `x` → `c`...) và đổi tên 2 pha chống lỗi trùng tên Windows.
 - Hỗ trợ **1 hoặc 2 Gateway** linh hoạt (chung 1 Gateway, chỉ card đầu, chia nửa, xen kẽ, hoặc chỉnh tay từng card + `Metric`).
 - Cấu hình DNS mặc định `8.8.8.8` / `8.8.4.4`, kiểm tra trùng IP bất đồng bộ (`Ping`), và nút **Test Ping mạng** kiểm tra thông **Gateway & `8.8.8.8`** (chủ động hoặc tự động ngay sau khi Apply).
+- Kiểm tra trùng IP song song bằng **ARP (`SendARP`) + Ping** (phát hiện cả thiết bị chặn Ping), menu chuột phải thao tác nhanh trên từng dòng card mạng (đặt làm Card gốc, nháy cổng, copy IP/MAC, chuyển DHCP, bật/tắt card) (`v1.3`).
+- Tùy chọn **Mở Ping (`ICMPv4`) trên Windows Firewall** và cảnh báo màu cam khi card `Up` chạy dưới `1 Gbps` (`100 Mbps` / `10 Mbps`), đồng thời đồng bộ IP gốc Server theo IP bắt đầu (`v1.3`).
 - Thực thi bất đồng bộ (`Task.Run`) kèm thanh trạng thái & tiến trình (`ProgressBar`) ở đáy cửa sổ (`v1.1`), giữ giao diện mượt mà không bị đơ khi Apply/Rollback/Tải lại NIC.
 - Tùy chọn tối ưu server phòng net: xóa IP/Gateway cũ, tắt **NetBIOS over TCP/IP**, tắt **File and Printer Sharing**, tắt **QoS Packet Scheduler**, tắt **IPv6**, tắt tiết kiệm điện NIC.
 - Tự động sao lưu cấu hình trước khi Apply và hỗ trợ **Rollback** từ danh sách mốc sao lưu theo thời gian (kèm xem trước chi tiết từng card).

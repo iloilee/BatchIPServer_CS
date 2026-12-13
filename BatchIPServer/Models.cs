@@ -81,6 +81,7 @@ namespace BatchIPServer
         public bool DisableQoS { get; set; }
         public bool DisableIPv6 { get; set; }
         public bool DisablePowerSave { get; set; }
+        public bool EnableIcmpFirewall { get; set; }
     }
 
     public sealed class PingTarget

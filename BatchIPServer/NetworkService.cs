@@ -8,8 +8,10 @@ using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
@@ -32,6 +34,9 @@ namespace BatchIPServer
         private static readonly Regex PowerKeywordPattern = new Regex(
             @"EEE|GreenEthernet|PowerSaving|ULPMode",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        [DllImport("iphlpapi.dll", ExactSpelling = true)]
+        private static extern int SendARP(uint destIp, uint srcIp, byte[] macAddr, ref uint phyAddrLen);
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
@@ -269,6 +274,7 @@ namespace BatchIPServer
             Action<int, int, string> progress = null)
         {
             var conflicts = new List<string>();
+            var conflictLock = new object();
             var localIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -282,51 +288,83 @@ namespace BatchIPServer
 
             int done = 0;
             int total = selected.Count;
-            foreach (var it in selected)
+            progress?.Invoke(0, total, "Đang quét ARP & Ping song song " + total + " IP...");
+
+            var tasks = selected.Select(async it =>
             {
                 string ip = (it.NewIP ?? "").Trim();
-                progress?.Invoke(done, total, "Đang ping kiểm tra IP " + ip + " (" + (done + 1) + "/" + total + ")...");
                 if (!IsValidIPv4(ip))
                 {
-                    conflicts.Add(it.Name + ": IP không hợp lệ (" + ip + ")");
-                    done++;
-                    progress?.Invoke(done, total, "Đã kiểm tra (" + done + "/" + total + ")");
-                    continue;
+                    lock (conflictLock) conflicts.Add(it.Name + ": IP không hợp lệ (" + ip + ")");
+                    int cur = Interlocked.Increment(ref done);
+                    progress?.Invoke(cur, total, "Đã kiểm tra (" + cur + "/" + total + ")");
+                    return;
                 }
+
                 if (localIps.Contains(ip))
                 {
                     log("IP " + ip + " đang nằm trên chính máy này -> Bỏ qua cảnh báo trùng.", "INFO");
-                    done++;
-                    progress?.Invoke(done, total, "Đã kiểm tra (" + done + "/" + total + ")");
-                    continue;
+                    int cur = Interlocked.Increment(ref done);
+                    progress?.Invoke(cur, total, "Đã kiểm tra (" + cur + "/" + total + ")");
+                    return;
                 }
 
-                using (var ping = new Ping())
+                var arpTask = Task.Run(() => ProbeArpMac(ip));
+                var pingTask = Task.Run(async () =>
                 {
-                    try
+                    using (var ping = new Ping())
                     {
-                        var reply = await ping.SendPingAsync(ip, 250).ConfigureAwait(false);
-                        if (reply.Status == IPStatus.Success)
-                        {
-                            conflicts.Add(ip + " (dự định cho " + it.Name + ") ĐÃ CÓ THIẾT BỊ PHẢN HỒI (" + reply.RoundtripTime + "ms)");
-                            log("TRÙNG IP: " + ip + " đã có thiết bị khác sử dụng!", "WARN");
-                        }
-                        else
-                        {
-                            log("IP " + ip + " trống (OK).", "INFO");
-                        }
+                        try { return await ping.SendPingAsync(ip, 350).ConfigureAwait(false); }
+                        catch { return null; }
                     }
-                    catch (Exception ex)
-                    {
-                        log("Lỗi ping " + ip + ": " + ex.Message, "WARN");
-                    }
+                });
+
+                await Task.WhenAll(arpTask, pingTask).ConfigureAwait(false);
+                string arpMac = arpTask.Result;
+                PingReply reply = pingTask.Result;
+                bool pingOk = reply != null && reply.Status == IPStatus.Success;
+
+                if (!string.IsNullOrEmpty(arpMac) || pingOk)
+                {
+                    string reason = !string.IsNullOrEmpty(arpMac) && pingOk
+                        ? ("ARP MAC: " + arpMac + " | Ping " + reply.RoundtripTime + "ms")
+                        : (!string.IsNullOrEmpty(arpMac)
+                            ? ("ARP MAC: " + arpMac + " | Chặn Ping")
+                            : ("Ping " + reply.RoundtripTime + "ms"));
+
+                    lock (conflictLock)
+                        conflicts.Add(ip + " (dự định cho " + it.Name + ") ĐÃ CÓ THIẾT BỊ DÙNG [" + reason + "]");
+                    log("TRÙNG IP: " + ip + " đang được sử dụng (" + reason + ")!", "WARN");
+                }
+                else
+                {
+                    log("IP " + ip + " trống (ARP & Ping OK).", "INFO");
                 }
 
-                done++;
-                progress?.Invoke(done, total, "Đã kiểm tra (" + done + "/" + total + ")");
-            }
+                int finished = Interlocked.Increment(ref done);
+                progress?.Invoke(finished, total, "Đã kiểm tra ARP+Ping (" + finished + "/" + total + ")");
+            }).ToArray();
 
+            await Task.WhenAll(tasks).ConfigureAwait(false);
             return conflicts;
+        }
+
+        private static string ProbeArpMac(string ip)
+        {
+            if (!IPAddress.TryParse(ip, out IPAddress addr) || addr.AddressFamily != AddressFamily.InterNetwork)
+                return null;
+            byte[] ipBytes = addr.GetAddressBytes();
+            uint destIp = BitConverter.ToUInt32(ipBytes, 0);
+            byte[] mac = new byte[6];
+            uint len = (uint)mac.Length;
+            try
+            {
+                int res = SendARP(destIp, 0, mac, ref len);
+                if (res == 0 && len == 6)
+                    return string.Join("-", mac.Select(b => b.ToString("X2")));
+            }
+            catch { }
+            return null;
         }
 
         public async Task<List<PingTargetResult>> TestConnectivityAsync(
@@ -543,6 +581,9 @@ namespace BatchIPServer
                 }
             }
 
+            if (options.EnableIcmpFirewall)
+                EnableIcmpv4Firewall(log);
+
             return (okCount, errCount, onboardNotices);
         }
 
@@ -619,6 +660,42 @@ namespace BatchIPServer
             await Task.Delay(2000).ConfigureAwait(false);
             InvokeAdapterMethod(scope, interfaceIndex, "Enable");
             await Task.Delay(2000).ConfigureAwait(false);
+        }
+
+        public void SetAdapterEnabled(int interfaceIndex, bool enable)
+        {
+            var scope = new ManagementScope(CimScopePath);
+            scope.Connect();
+            InvokeAdapterMethod(scope, interfaceIndex, enable ? "Enable" : "Disable");
+        }
+
+        public void ResetAdapterToDhcp(int interfaceIndex, Action<string, string> log)
+        {
+            var scope = new ManagementScope(CimScopePath);
+            scope.Connect();
+            string currName = GetAdapterNameByIndex(scope, interfaceIndex);
+            if (string.IsNullOrEmpty(currName))
+                throw new InvalidOperationException("Không tìm thấy card mạng #" + interfaceIndex);
+
+            ClearExistingIpAndRoutes(scope, interfaceIndex);
+            SetDhcpMode(scope, interfaceIndex, true);
+            SetDnsServers(scope, interfaceIndex, currName, Array.Empty<string>());
+            log?.Invoke("Đã chuyển card [" + currName + "] về chế độ DHCP (IP & DNS tự động).", "OK");
+        }
+
+        public void EnableIcmpv4Firewall(Action<string, string> log)
+        {
+            try
+            {
+                TryRunNetsh("advfirewall firewall set rule name=\"File and Printer Sharing (Echo Request - ICMPv4-In)\" new enable=yes");
+                TryRunNetsh("advfirewall firewall delete rule name=\"BatchIP Allow Ping (ICMPv4-In)\"");
+                RunNetsh("advfirewall firewall add rule name=\"BatchIP Allow Ping (ICMPv4-In)\" dir=in action=allow protocol=icmpv4:8,any profile=any enable=yes");
+                log?.Invoke("Đã mở Ping (ICMPv4-In) trên Windows Firewall.", "OK");
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke("Không thể mở Ping trên Windows Firewall: " + ex.Message, "WARN");
+            }
         }
 
         public static bool IsValidIPv4(string ip)
@@ -989,7 +1066,7 @@ namespace BatchIPServer
                 {
                     using (o)
                     {
-                        o.InvokeMethod(methodName, null);
+                        o.InvokeMethod(methodName, null, null);
                         return;
                     }
                 }
@@ -1199,7 +1276,7 @@ namespace BatchIPServer
                     {
                         using (o)
                         {
-                            o.InvokeMethod(enabled ? "Enable" : "Disable", null);
+                            o.InvokeMethod(enabled ? "Enable" : "Disable", null, null);
                             if (!string.IsNullOrEmpty(label))
                                 log("  -> Đã " + (enabled ? "bật " : "tắt ") + label + " (" + componentId + ")", "INFO");
                             return;
@@ -1276,6 +1353,29 @@ namespace BatchIPServer
                     string outTxt = proc.StandardOutput.ReadToEnd();
                     throw new InvalidOperationException("netsh lỗi (" + proc.ExitCode + "): " + (string.IsNullOrWhiteSpace(err) ? outTxt : err).Trim());
                 }
+            }
+        }
+
+        private static bool TryRunNetsh(string arguments)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("netsh.exe", arguments)
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var proc = Process.Start(psi))
+                {
+                    proc.WaitForExit(6000);
+                    return proc.ExitCode == 0;
+                }
+            }
+            catch
+            {
+                return false;
             }
         }
 

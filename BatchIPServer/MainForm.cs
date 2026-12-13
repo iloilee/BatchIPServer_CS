@@ -43,7 +43,8 @@ namespace BatchIPServer
         private ComboBox _cmbSubnetMask, _cmbGwMode, _cmbOnboardCard;
         private NumericUpDown _numStartOctet, _numOnboardOctet;
         private RadioButton _rbAsc, _rbDesc;
-        private CheckBox _chkRename, _chkSetDns, _chkClearOld, _chkDisableNetbios, _chkDisableFileShare, _chkDisableQoS, _chkDisableIPv6, _chkDisablePowerSave, _chkShowVirtual, _chkOnboardRoot;
+        private CheckBox _chkRename, _chkSetDns, _chkClearOld, _chkDisableNetbios, _chkDisableFileShare, _chkDisableQoS, _chkDisableIPv6, _chkDisablePowerSave, _chkEnableIcmpFirewall, _chkShowVirtual, _chkOnboardRoot;
+        private ContextMenuStrip _ctxGrid;
         private Button _btnNextPrefix, _btnResetDns, _btnTestPing, _btnCheckIp, _btnRollback, _btnRefresh, _btnApply;
         private Button _btnRoot200, _btnRoot250, _btnRoot254, _btnToggleDescCol;
         private bool _isDescCollapsed;
@@ -116,7 +117,7 @@ namespace BatchIPServer
             _pnlTop = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = D(286),
+                Height = D(306),
                 Padding = new Padding(D(10), D(8), D(10), D(4))
             };
 
@@ -310,10 +311,10 @@ namespace BatchIPServer
             _gbOpt = CreateCard("3. Tối ưu Server && Thao tác");
             tlpTop.Controls.Add(_gbOpt, 2, 0);
 
-            var tlpOpt = MakeCardGrid(9);
+            var tlpOpt = MakeCardGrid(10);
             tlpOpt.ColumnCount = 1;
             tlpOpt.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            for (int r = 0; r < 7; r++) tlpOpt.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int r = 0; r < 8; r++) tlpOpt.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             tlpOpt.RowStyles.Add(new RowStyle(SizeType.Absolute, D(34)));
             tlpOpt.RowStyles.Add(new RowStyle(SizeType.Absolute, D(38)));
             _gbOpt.Controls.Add(tlpOpt);
@@ -324,6 +325,7 @@ namespace BatchIPServer
             _chkDisableQoS = MakeFlowOptionCheck("Tắt QoS Packet Scheduler", true, regularFont);
             _chkDisableIPv6 = MakeFlowOptionCheck("Tắt IPv6 (Internet Protocol Version 6)", true, regularFont);
             _chkDisablePowerSave = MakeFlowOptionCheck("Tắt tiết kiệm điện NIC (Power Saving / EEE)", false, regularFont);
+            _chkEnableIcmpFirewall = MakeFlowOptionCheck("Mở Ping (ICMPv4) trên Windows Firewall", false, regularFont);
             _chkShowVirtual = MakeFlowOptionCheck("Hiện cả card ảo (VMware, Hyper-V, VPN...)", false, regularFont);
 
             tlpOpt.Controls.Add(_chkClearOld, 0, 0);
@@ -332,7 +334,8 @@ namespace BatchIPServer
             tlpOpt.Controls.Add(_chkDisableQoS, 0, 3);
             tlpOpt.Controls.Add(_chkDisableIPv6, 0, 4);
             tlpOpt.Controls.Add(_chkDisablePowerSave, 0, 5);
-            tlpOpt.Controls.Add(_chkShowVirtual, 0, 6);
+            tlpOpt.Controls.Add(_chkEnableIcmpFirewall, 0, 6);
+            tlpOpt.Controls.Add(_chkShowVirtual, 0, 7);
 
             var pnlActionRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, D(4), 0, D(4)) };
             pnlActionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32F));
@@ -349,11 +352,11 @@ namespace BatchIPServer
             pnlActionRow.Controls.Add(_btnCheckIp, 0, 0);
             pnlActionRow.Controls.Add(_btnRollback, 1, 0);
             pnlActionRow.Controls.Add(_btnRefresh, 2, 0);
-            tlpOpt.Controls.Add(pnlActionRow, 0, 7);
+            tlpOpt.Controls.Add(pnlActionRow, 0, 8);
 
             _btnApply = MakeGridButton("ÁP DỤNG", new Font("Segoe UI", 10F, FontStyle.Bold), true);
             _btnApply.Margin = new Padding(0, D(2), 0, 0);
-            tlpOpt.Controls.Add(_btnApply, 0, 8);
+            tlpOpt.Controls.Add(_btnApply, 0, 9);
 
             // =========================================================================
             // Middle Toolbar (FlowLayout + Right Summary Label)
@@ -558,6 +561,8 @@ namespace BatchIPServer
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colNewGW", HeaderText = "Gateway mới", Width = D(114), ReadOnly = true });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colMetric", HeaderText = "Metric", Width = D(72) });
             _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "colNewDNS", HeaderText = "DNS mới", Width = D(116), ReadOnly = true });
+
+            BuildGridContextMenu();
             _splitMain.Panel1.Controls.Add(_dgv);
 
             // Log Header + Box
@@ -669,7 +674,16 @@ namespace BatchIPServer
 
             _txtSubnetBase.TextChanged += (s, e) => RecalculatePreview();
             _cmbSubnetMask.SelectedIndexChanged += (s, e) => RecalculatePreview();
-            _numStartOctet.ValueChanged += (s, e) => RecalculatePreview();
+            _numStartOctet.ValueChanged += (s, e) =>
+            {
+                if (!_suppressEvents && _numOnboardOctet != null)
+                {
+                    _suppressEvents = true;
+                    _numOnboardOctet.Value = _numStartOctet.Value;
+                    _suppressEvents = false;
+                }
+                RecalculatePreview();
+            };
             _rbAsc.CheckedChanged += (s, e) => RecalculatePreview();
             _rbDesc.CheckedChanged += (s, e) => RecalculatePreview();
             _chkRename.CheckedChanged += (s, e) => RecalculatePreview();
@@ -734,6 +748,16 @@ namespace BatchIPServer
             };
 
             _dgv.DataError += (s, e) => { e.ThrowException = false; };
+            _dgv.CellMouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right && e.RowIndex >= 0 && !_isBusy)
+                {
+                    _dgv.ClearSelection();
+                    _dgv.Rows[e.RowIndex].Selected = true;
+                    _dgv.CurrentCell = _dgv.Rows[e.RowIndex].Cells[1];
+                    _ctxGrid?.Show(Cursor.Position);
+                }
+            };
 
             this.Load += (s, e) =>
             {
@@ -758,7 +782,7 @@ namespace BatchIPServer
                 await RefreshAdaptersAsync();
                 _txtNamePrefix.Text = GetNextPrefixSuggestion(_savedCfg.LastPrefix, _adapters.Select(a => a.Name).ToArray());
                 RecalculatePreview();
-                WriteLog("BatchIP Server v1.2 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
+                WriteLog("BatchIP Server v1.3 (C# Native) sẵn sàng. Tiền tố lần này: '" + _txtNamePrefix.Text + "'", "INFO");
             };
         }
 
@@ -1035,11 +1059,16 @@ namespace BatchIPServer
 
                 foreach (var item in _adapters)
                 {
+                    bool isSlowLink = item.Status == "Up" && item.SpeedBps > 0 && item.SpeedBps < 1000000000L;
+                    string statusColText = isSlowLink
+                        ? (item.Status + " · " + item.LinkSpeedText + " ⚠")
+                        : (item.Status + " · " + item.LinkSpeedText);
+
                     int rowIdx = _dgv.Rows.Add(
                         item.Selected,
                         item.Name,
                         item.IsServerRoot ? (item.IsOnboard ? "GỐC · ONBOARD" : "GỐC (CCU)") : (item.IsOnboard ? "ONBOARD" : "Card rời"),
-                        item.Status + " · " + item.LinkSpeedText,
+                        statusColText,
                         item.Description,
                         item.CurrentIPText,
                         item.NewName,
@@ -1054,14 +1083,23 @@ namespace BatchIPServer
                     var row = _dgv.Rows[rowIdx];
                     row.Cells["colDesc"].ToolTipText = item.Description + "\r\nMAC: " + item.MacAddress + "\r\nBus: " + item.BusNumber;
 
-                    if (item.Status == "Up")
+                    if (isSlowLink)
+                    {
+                        row.Cells["colInfo"].Style.BackColor = Color.FromArgb(255, 244, 214);
+                        row.Cells["colInfo"].Style.ForeColor = Color.FromArgb(194, 91, 0);
+                        row.Cells["colInfo"].Style.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+                        row.Cells["colInfo"].ToolTipText = "CẢNH BÁO RỚT CÁP: Đàm phán " + item.LinkSpeedText + " (< 1 Gbps). Hãy kiểm tra dây mạng, đầu RJ45 hoặc cổng Switch!";
+                    }
+                    else if (item.Status == "Up")
                     {
                         row.Cells["colInfo"].Style.ForeColor = Color.FromArgb(16, 124, 16);
                         row.Cells["colInfo"].Style.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+                        row.Cells["colInfo"].ToolTipText = "Đạt chuẩn tốc độ cao (" + item.LinkSpeedText + ")";
                     }
                     else
                     {
                         row.Cells["colInfo"].Style.ForeColor = Color.Gray;
+                        row.Cells["colInfo"].ToolTipText = "Card đang " + item.Status;
                     }
 
                     if (item.IsServerRoot)
@@ -1305,6 +1343,7 @@ namespace BatchIPServer
             if (_chkDisableQoS.Checked) optsList.Add("Tắt QoS Packet Scheduler");
             if (_chkDisableIPv6.Checked) optsList.Add("Tắt IPv6");
             if (_chkDisablePowerSave.Checked) optsList.Add("Tắt tiết kiệm điện NIC");
+            if (_chkEnableIcmpFirewall.Checked) optsList.Add("Mở Ping (ICMPv4) trên Windows Firewall");
             string optText = optsList.Count > 0 ? string.Join(", ", optsList) : "Không";
             string dnsSummary = dnsServers.Count > 0 ? string.Join(", ", dnsServers) : "Giữ nguyên";
 
@@ -1328,7 +1367,8 @@ namespace BatchIPServer
                 DisableFileSharing = _chkDisableFileShare.Checked,
                 DisableQoS = _chkDisableQoS.Checked,
                 DisableIPv6 = _chkDisableIPv6.Checked,
-                DisablePowerSave = _chkDisablePowerSave.Checked
+                DisablePowerSave = _chkDisablePowerSave.Checked,
+                EnableIcmpFirewall = _chkEnableIcmpFirewall.Checked
             };
             var cfg = new AppConfig
             {
@@ -1612,6 +1652,168 @@ namespace BatchIPServer
 
                 int selectedIdx = dgvBackups.SelectedRows[0].Index;
                 return (selectedIdx >= 0 && selectedIdx < backups.Count) ? backups[selectedIdx] : null;
+            }
+        }
+
+        private void BuildGridContextMenu()
+        {
+            _ctxGrid = new ContextMenuStrip(this.components);
+            _ctxGrid.Font = new Font("Segoe UI", 9F);
+
+            var mnuSetRoot = new ToolStripMenuItem("Đặt làm Card gốc Server (CCU)");
+            mnuSetRoot.Click += (s, e) => SetSelectedAdapterAsServerRoot();
+
+            var mnuBlink = new ToolStripMenuItem("Nháy cổng NIC này");
+            mnuBlink.Click += async (s, e) => await BlinkSelectedAdapterAsync();
+
+            var mnuCopyIp = new ToolStripMenuItem("Copy IP hiện tại");
+            mnuCopyIp.Click += (s, e) => CopySelectedAdapterField(it => it.CurrentIPText, "IP hiện tại");
+
+            var mnuCopyMac = new ToolStripMenuItem("Copy MAC Address");
+            mnuCopyMac.Click += (s, e) => CopySelectedAdapterField(it => it.MacAddress, "MAC Address");
+
+            var mnuDhcp = new ToolStripMenuItem("Chuyển card này về DHCP");
+            mnuDhcp.Click += async (s, e) => await ResetSelectedAdapterToDhcpAsync();
+
+            var mnuEnable = new ToolStripMenuItem("Bật card (Enable)");
+            mnuEnable.Click += async (s, e) => await ToggleSelectedAdapterPowerAsync(true);
+
+            var mnuDisable = new ToolStripMenuItem("Tắt card (Disable)");
+            mnuDisable.Click += async (s, e) => await ToggleSelectedAdapterPowerAsync(false);
+
+            _ctxGrid.Items.AddRange(new ToolStripItem[]
+            {
+                mnuSetRoot,
+                mnuBlink,
+                new ToolStripSeparator(),
+                mnuCopyIp,
+                mnuCopyMac,
+                new ToolStripSeparator(),
+                mnuDhcp,
+                mnuEnable,
+                mnuDisable
+            });
+
+            _ctxGrid.Opening += (s, e) =>
+            {
+                var it = GetSelectedGridAdapter();
+                if (it == null) { e.Cancel = true; return; }
+                mnuCopyIp.Enabled = !string.IsNullOrWhiteSpace(it.CurrentIPText);
+                mnuCopyMac.Enabled = !string.IsNullOrWhiteSpace(it.MacAddress);
+                mnuEnable.Enabled = it.Status != "Up";
+                mnuDisable.Enabled = it.Status == "Up";
+            };
+        }
+
+        private AdapterItem GetSelectedGridAdapter()
+        {
+            if (_dgv == null || _dgv.SelectedRows.Count == 0) return null;
+            int idx = _dgv.SelectedRows[0].Index;
+            return (idx >= 0 && idx < _adapters.Count) ? _adapters[idx] : null;
+        }
+
+        private void SetSelectedAdapterAsServerRoot()
+        {
+            var it = GetSelectedGridAdapter();
+            if (it == null || _cmbOnboardCard == null || _chkOnboardRoot == null) return;
+
+            _suppressEvents = true;
+            try
+            {
+                it.Selected = true;
+                _chkOnboardRoot.Checked = true;
+                for (int i = 0; i < _cmbOnboardCard.Items.Count; i++)
+                {
+                    if (_cmbOnboardCard.Items[i] is AdapterChoiceItem ch && ch.InterfaceIndex == it.InterfaceIndex)
+                    {
+                        _cmbOnboardCard.SelectedIndex = i;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _suppressEvents = false;
+            }
+            RecalculatePreview();
+            WriteLog("Đã chọn [" + it.Name + "] làm Card gốc Server (CCU).", "INFO");
+        }
+
+        private void CopySelectedAdapterField(Func<AdapterItem, string> selector, string label)
+        {
+            var it = GetSelectedGridAdapter();
+            if (it == null) return;
+            string val = selector(it);
+            if (string.IsNullOrWhiteSpace(val)) return;
+            try
+            {
+                Clipboard.SetText(val);
+                WriteLog("Đã copy " + label + " của [" + it.Name + "]: " + val, "INFO");
+            }
+            catch (Exception ex)
+            {
+                WriteLog("Lỗi copy Clipboard: " + ex.Message, "WARN");
+            }
+        }
+
+        private async Task ResetSelectedAdapterToDhcpAsync()
+        {
+            if (_isBusy) return;
+            var it = GetSelectedGridAdapter();
+            if (it == null) return;
+
+            if (MessageBox.Show(
+                    "Chuyển card '" + it.Name + "' (" + it.CurrentIPText + ") về chế độ DHCP (IP & DNS tự động)?",
+                    "Chuyển về DHCP",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            SetBusy(true, "Đang chuyển '" + it.Name + "' về DHCP...", critical: true);
+            try
+            {
+                await Task.Run(() => _net.ResetAdapterToDhcp(it.InterfaceIndex, WriteLog));
+                await Task.Delay(1000);
+                await ReloadAdaptersCoreAsync();
+                SetBusy(false, "Đã chuyển '" + it.Name + "' về DHCP");
+            }
+            catch (Exception ex)
+            {
+                WriteLog("Lỗi chuyển DHCP '" + it.Name + "': " + ex.Message, "ERROR");
+                SetBusy(false, "Lỗi chuyển DHCP");
+                MessageBox.Show("Lỗi chuyển DHCP: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task ToggleSelectedAdapterPowerAsync(bool enable)
+        {
+            if (_isBusy) return;
+            var it = GetSelectedGridAdapter();
+            if (it == null) return;
+
+            string actionLabel = enable ? "Bật (Enable)" : "Tắt (Disable)";
+            if (MessageBox.Show(
+                    actionLabel + " card mạng '" + it.Name + "' (" + it.Description + ")?",
+                    actionLabel + " card mạng",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            SetBusy(true, "Đang " + actionLabel.ToLowerInvariant() + " '" + it.Name + "'...");
+            try
+            {
+                await Task.Run(() => _net.SetAdapterEnabled(it.InterfaceIndex, enable));
+                WriteLog("Đã " + actionLabel.ToLowerInvariant() + " card '" + it.Name + "'.", "OK");
+                await Task.Delay(800);
+                await ReloadAdaptersCoreAsync();
+            }
+            catch (Exception ex)
+            {
+                WriteLog("Lỗi " + actionLabel.ToLowerInvariant() + " '" + it.Name + "': " + ex.Message, "ERROR");
+            }
+            finally
+            {
+                SetBusy(false, "Sẵn sàng");
             }
         }
 

@@ -21,7 +21,7 @@ namespace BatchIPServer
             this.ClientSize = new System.Drawing.Size(1460, 840);
             this.Name = "MainForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
-            this.Text = "BatchIP Server v1.2 - Cấu Hình IP, Gateway, DNS & Tối Ưu Card Mạng Server Phòng Net";
+            this.Text = "BatchIP Server v1.3 - Cấu Hình IP, Gateway, DNS & Tối Ưu Card Mạng Server Boot Room";
             this.ResumeLayout(false);
         }
     }
