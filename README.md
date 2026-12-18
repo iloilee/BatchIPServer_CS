@@ -12,7 +12,8 @@
 [![Stars](https://img.shields.io/github/stars/iloilee/BatchIPServer_CS?style=flat-square)](https://github.com/iloilee/BatchIPServer_CS/stargazers)
 
 [English](#english) | [Tiếng Việt](#tieng-viet)
-![Uploading RustDesk_FyHTG8vbi2.png…]()
+<img width="1436" height="675" alt="image" src="https://github.com/user-attachments/assets/3c1b850e-0779-4185-9086-d4dbe574dd56" />
+
 
 
 </div>
